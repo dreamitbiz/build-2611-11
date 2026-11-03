@@ -57,6 +57,14 @@ srv.listen(0, async function () {
     ok(/540분 − 점심 등 휴게 60분 − 쉬는 시간 20분 = 460분/.test(await pg.textContent('#plan-formula')), '가동률 기준 식(8to5 = 460분)이 화면에');
     ok(await count(pg, '#codes tbody tr') === 7 && await count(pg, '#codes-weld tbody tr') === 8, '코드표 가공 7 · 용접 8');
     ok(await count(pg, '#group-tbl select') === 12, '설비군 표에 설비 6 · 작업자 6');
+    // v1.2 기획자 설비 목록 불러오기 → 30대가 군과 함께 표에 더해진다 → 지우면 원래대로
+    await pg.click('#btn-planner-equip');
+    ok(await count(pg, '#group-tbl select') === 42 && /30대 중 30대를 등록/.test(await pg.textContent('#group-status')), '기획자 설비 목록 30대 등록(설비 6 · 작업자 6 + 30)', await pg.textContent('#group-status'));
+    ok(await pg.$eval('#group-tbl select[data-eq="MAIN 1호기"]', function (s) { return s.value; }) === 'weld' && await pg.$eval('#group-tbl select[data-eq="5호 밀링"]', function (s) { return s.value; }) === 'mach', 'MAIN 1호기 = 용접 · 5호 밀링 = 가공');
+    await pg.click('#btn-planner-equip');
+    ok(await count(pg, '#group-tbl select') === 42 && /30대 중 0대를 등록/.test(await pg.textContent('#group-status')), '두 번 눌러도 덮어쓰지 않는다');
+    await pg.click('#btn-groups-clear');
+    ok(await count(pg, '#group-tbl select') === 12, '직접 고른 설비군을 지우면 표가 원래대로');
     var jig0 = await pg.textContent('#pareto-tbl');
     await pg.selectOption('#group-tbl select[data-eq="NC-02"]', 'weld');
     var jig1 = await pg.textContent('#pareto-tbl');
@@ -88,6 +96,8 @@ srv.listen(0, async function () {
     var head = XLSX.utils.sheet_to_json(tw.Sheets['비가동일보'], { header: 1 })[0];
     ok(head.join(',') === '설비,설비군,작업자,날짜,근무,구분,코드,시작,종료,소요(분),내용' && tw.SheetNames.indexOf('범례') >= 0, '빈 입력 양식(머리글 · 설비군 · 범례)');
     ok(XLSX.utils.sheet_to_json(tw.Sheets['범례'], { header: 1 }).some(function (r) { return r[0] === '용접설비' && r[2] === '티칭수정'; }), '범례에 용접 코드표');
+    var lgRows = XLSX.utils.sheet_to_json(tw.Sheets['범례'], { header: 1 });
+    ok(lgRows.some(function (r) { return r[0] === 'MAIN 1호기' && r[1] === '용접설비'; }) && lgRows.some(function (r) { return r[0] === '호리젠탈' && r[1] === '가공설비'; }) && lgRows.filter(function (r) { return /호기$|^호리젠탈$|NC|MCT|밀링/.test(String(r[0])) && /설비$/.test(String(r[1])); }).length === 30, '범례에 기획자 설비 목록 30대');
     // 내보낸 가동률 양식과 samples 의 파일을 다시 올리면 형식을 알아본다
     await pg.click('#btn-reset');
     ok(await pg.isHidden('#s-dash'), '자료를 비우면 대시보드도 숨는다');
@@ -111,7 +121,7 @@ srv.listen(0, async function () {
     var over = await pg.evaluate(function () { return document.documentElement.scrollWidth - document.documentElement.clientWidth; });
     ok(over <= 0, '360px 에서 가로 넘침 없음', over);
     await pg.goto(base + 'guide.html');
-    ok(/인정시간/.test(await pg.textContent('main')), '사용법 페이지');
+    ok(/인정시간/.test(await pg.textContent('main')) && /기획자 설비 목록\(2026-11\)/.test(await pg.textContent('main')) && /CHASSIS/.test(await pg.textContent('main')), '사용법 페이지(기획자 설비 목록 포함)');
   } catch (e) { failed++; console.log('  X 예외: ' + e.message); }
   ok(!errs.length, '페이지 오류 없음', errs.join(' | '));
   await br.close(); srv.close();

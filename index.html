@@ -87,7 +87,12 @@
           <button class="btn sm" id="btn-addcode-weld">용접 코드 추가</button>
           <button class="btn sm" id="btn-defcode">코드표 기본값으로</button>
         </div>
-        <h3>설비군 <small class="sub">이름에 로봇 · ROB · 용접 · ABB · KOBE · 야스카와 등이 있으면 용접설비, 그 밖은 가공설비</small></h3>
+        <h3>설비군 <small class="sub">이름에 로봇 · 용접 · ABB · KOBE · 야스카와 또는 MAIN · BOOM · TRACK · SUB · CHASSIS · ARM · BUCKET · BLADE(N호기)가 있으면 용접설비, NC · MCT · 밀링 · 호리젠탈 · 머시닝이 있으면 가공설비. 둘 다 있으면 「확인 필요」 — 여기서 고르세요</small></h3>
+        <div class="btnrow tight">
+          <button class="btn sm" id="btn-planner-equip" title="가공 10대 · 용접 20대를 군과 함께 등록합니다. 이미 있는 이름은 그대로 둡니다">기획자 설비 목록(2026-11) 불러오기</button>
+          <button class="btn sm" id="btn-groups-clear">직접 고른 설비군 모두 지우기</button>
+        </div>
+        <p id="group-status" aria-live="polite"></p>
         <div id="group-tbl"></div>
       </div>
       <div>

@@ -32,8 +32,23 @@
   var GROUP_IDS = ['mach', 'weld'];
   var GROUP_NAME = { mach: '가공설비', weld: '용접설비' };
   var GROUP_SHORT = { mach: '가공', weld: '용접' };
-  // 설비 이름으로 용접설비를 알아본다. 화면에서 설비마다 바꿀 수 있다(equipGroups).
+  // 설비 이름으로 설비군을 알아본다. 화면에서 설비마다 바꿀 수 있다(equipGroups).
+  // 용접: 로봇 · 제조사 낱말 + 기획자 용접 라인 이름 8개(v1.2, 부록 C — MAIN · BOOM · TRACK · SUB · CHASSIS · ARM · BUCKET · BLADE, 「N호기」 유무 무관)
+  // 가공: NC · CNC · MCT · 밀링 · 호리젠탈 · 머시닝 · 선반(v1.2). 둘 다 있으면 「확인 필요」 — 가공으로 세되 확인할 것에 올리고 사용자가 고른다.
   var WELD_RE = /로봇|ROB|용접|WELD|ABB|KOBE|코베|야스카와|YASKAWA|FANUC|화낙|OTC|파나소닉|PANASONIC/i;
+  var WELD_LINES = ['MAIN', 'BOOM', 'TRACK', 'SUB', 'CHASSIS', 'ARM', 'BUCKET', 'BLADE'];
+  // 영문 낱말은 앞뒤에 다른 영문자가 없을 때만(ARM 이 WARM 에, SUB 이 SUBSTATION 에 걸리지 않게). 띄어쓰기 · 대소문자는 무시.
+  var WELD_LINE_RE = new RegExp('(^|[^A-Za-z])(' + WELD_LINES.join('|') + ')(?![A-Za-z])', 'i');
+  var MACH_RE = /(^|[^A-Za-z])(NC|CNC|MCT|MILLING|HORIZONTAL|MACHINING|LATHE)(?![A-Za-z])|밀링|호리젠탈|머시닝|선반/i;
+  var MACH_WORDS = 'NC · CNC · MCT · 밀링 · 호리젠탈 · 머시닝 · 선반';
+  var WELD_WORDS = '로봇 · 용접 · ABB · KOBE · 야스카와 · FANUC · OTC · 파나소닉 또는 ' + WELD_LINES.join(' · ') + '(N호기)';
+  // 기획자 설비 목록(2026-11, 부록 C) — 가공 10대 · 용접 20대. 화면 단추 · 범례 시트에서 쓴다. 실제 설비 라인 이름일 뿐 개인정보 · 실적 값이 아니다.
+  var PLANNER_EQUIP_DATE = '2026-11';
+  var PLANNER_EQUIP = [
+    ['호리젠탈', 'mach'], ['135 NC', 'mach'], ['150NC', 'mach'], ['130NC(1호기)', 'mach'], ['130NC(2호기)', 'mach'], ['130NC(3호기)', 'mach'], ['MCT', 'mach'], ['5호 밀링', 'mach'], ['110NC', 'mach'], ['130NC(4호기)', 'mach'],
+    ['MAIN 1호기', 'weld'], ['MAIN 2호기', 'weld'], ['BOOM 1호기', 'weld'], ['BOOM 2호기', 'weld'], ['TRACK 1호기', 'weld'], ['TRACK 2호기', 'weld'], ['TRACK 3호기', 'weld'], ['TRACK 4호기', 'weld'], ['TRACK 5호기', 'weld'],
+    ['SUB 1호기', 'weld'], ['SUB 2호기', 'weld'], ['SUB 3호기', 'weld'], ['CHASSIS 1호기', 'weld'], ['CHASSIS 2호기', 'weld'], ['ARM 1호기', 'weld'], ['ARM 2호기', 'weld'], ['BUCKET 1호기', 'weld'], ['BUCKET 2호기', 'weld'], ['BLADE 1호기', 'weld'], ['BLADE 2호기', 'weld']
+  ].map(function (p) { return { name: p[0], group: p[1] }; });
   var DEFAULTS = {
     codes: DEFAULT_CODES,       // 가공설비 코드표(옛 이름 그대로)
     weldCodes: DEFAULT_WELD_CODES, // 용접설비 코드표
@@ -82,9 +97,31 @@
     o.errors = errors;
     return o;
   }
-  // 설비군: 화면에서 고친 값 → 이름 자동 판정(로봇 · 용접 · ABB …) → 가공
-  function autoGroup(name) { return WELD_RE.test(String(name || '')) ? 'weld' : 'mach'; }
+  // 이름 판정: { group, sure, why }. 용접 낱말만 → weld, 가공 낱말만 → mach, 둘 다 → sure:false(확인 필요, 가공으로 셈), 둘 다 없음 → mach(그 밖).
+  function judgeName(name) {
+    var t = String(name || '').replace(/\s+/g, '');
+    var w = WELD_RE.test(t) || WELD_LINE_RE.test(t), m = MACH_RE.test(t);
+    if (w && m) return { group: 'mach', sure: false, why: '가공 · 용접 낱말이 둘 다 있음' };
+    if (w) return { group: 'weld', sure: true, why: '용접 낱말' };
+    if (m) return { group: 'mach', sure: true, why: '가공 낱말' };
+    return { group: 'mach', sure: true, why: '해당 낱말 없음 → 가공' };
+  }
+  // 설비군: 화면에서 고친 값 → 이름 자동 판정 → 가공
+  function autoGroup(name) { return judgeName(name).group; }
   function groupOf(name, S) { return (S && S.equipGroups && S.equipGroups[name]) || autoGroup(name); }
+  // 화면 · 확인할 것용: 어디서 정해졌는지까지. src: setting(기준 설정) · name(이름) · ambiguous(확인 필요)
+  function judgeGroup(name, S) {
+    if (S && S.equipGroups && S.equipGroups[name]) return { group: S.equipGroups[name], src: 'setting', sure: true, why: '기준 설정에서 고름' };
+    var j = judgeName(name);
+    return { group: j.group, src: j.sure ? 'name' : 'ambiguous', sure: j.sure, why: j.why };
+  }
+  // 기획자 설비 목록을 설비군 표에 더한다 — 이미 있는 이름은 덮어쓰지 않는다. 더한 수를 함께 돌려준다.
+  function withPlannerEquip(equipGroups) {
+    var out = {}, added = 0;
+    Object.keys(equipGroups || {}).forEach(function (k) { out[k] = equipGroups[k]; });
+    PLANNER_EQUIP.forEach(function (e) { if (!out[e.name]) { out[e.name] = e.group; added++; } });
+    return { equipGroups: out, added: added, total: PLANNER_EQUIP.length };
+  }
   function groupFromText(v) {
     var t = String(v == null ? '' : v).replace(/\s+/g, '');
     if (!t) return null;
@@ -343,6 +380,7 @@
     var st = parseTime(o.startV), et = parseTime(o.endV);
     if (!st.ok || !et.ok) { issue(out.issues, 'warn', where, '시작 · 종료 시간을 읽지 못해 뺐습니다(' + o.startV + ' ~ ' + o.endV + ')'); return null; }
     // 설비군: 양식의 「설비군」 칸 → 화면에서 고친 값 → 이름 자동 판정. 코드는 그 군의 코드표로 읽는다.
+    var groupSrc = groupFromText(o.groupV) ? 'form' : 'auto';
     var group = groupFromText(o.groupV) || groupOf(who, S);
     var code = normCode(o.codeV, codesOf(group, S)), cls = normClass(o.clsV, code);
     if (cls === null) { issue(out.issues, 'warn', where, '구분 「' + o.clsV + '」 을 알 수 없어 뺐습니다(가동 · 비가동 · 휴게)'); return null; }
@@ -355,7 +393,7 @@
     if (end < start) { end += 1440; issue(out.issues, 'info', where, '종료가 시작보다 일러 다음 날로 봤습니다(' + fmtTime(st.min) + ' ~ ' + fmtTime(et.min) + ')'); }
     var minRec = num(o.minV);
     var r = {
-      kind: o.equip ? 'equip' : 'worker', subject: who, group: group, equip: o.equip || '', worker: o.worker || '', date: date,
+      kind: o.equip ? 'equip' : 'worker', subject: who, group: group, groupSrc: groupSrc, equip: o.equip || '', worker: o.worker || '', date: date,
       shift: o.shiftV == null ? '' : String(o.shiftV), cls: cls, code: code, item: String(o.item == null ? '' : o.item), note: String(o.note == null ? '' : o.note),
       start: start, end: end, minRec: minRec, src: where
     };
@@ -597,7 +635,8 @@
     }
     if (run > sh.plan && sh.plan > 0) issue(issues, 'info', where, '가동 ' + run + '분이 계획 ' + sh.plan + '분보다 깁니다');
     return { kind: f.kind, subject: f.subject, date: f.date, shift: shift, plan: sh.plan, planSrc: 'shift', run: run, runSrc: runSrc, down: down, rest: rest,
-      restCut: restCut, codes: codes, counts: counts, est: false, gap: gap, overlaps: overlaps, src: 'records', n: list.length, group: f.group || groupOf(f.subject, S) };
+      restCut: restCut, codes: codes, counts: counts, est: false, gap: gap, overlaps: overlaps, src: 'records', n: list.length, group: f.group || groupOf(f.subject, S),
+      groupSrc: list.every(function (r) { return r.groupSrc === 'form'; }) ? 'form' : 'auto' };
   }
   // 하루 합계 기록(일일 집계 · 설비 가동률) → 같은 모양
   function dayFromSummary(d, S, issues) {
@@ -742,6 +781,15 @@
         return;
       }
       var row = dayFromSummary(d, S, issues); byKey[k] = row; dayRows.push(row);
+    });
+    // 이름에 가공 · 용접 낱말이 둘 다 있어 설비군을 정하지 못한 대상(양식의 설비군 칸 · 기준 설정으로 정해진 것은 제외) — 가공으로 세고 확인할 것에 올린다
+    var ambSeen = {};
+    dayRows.forEach(function (d) {
+      if (d.groupSrc === 'form' || ambSeen[d.subject]) return;
+      var j = judgeGroup(d.subject, S);
+      if (j.src !== 'ambiguous') return;
+      ambSeen[d.subject] = 1;
+      issue(issues, 'warn', d.subject, '이름에 가공 · 용접 낱말이 둘 다 있어 설비군을 정하지 못했습니다 — 지금은 가공설비로 셉니다. 기준 설정 → 설비군에서 골라 주세요');
     });
     var kinds = {};
     ['equip', 'worker'].forEach(function (kd) { var ds = dayRows.filter(function (d) { return d.kind === kd; }); if (ds.length) kinds[kd] = aggregate(ds, S); });
@@ -929,7 +977,7 @@
       S.weldCodes.map(function (c) { return ['용접설비', c.code, c.label, c.desc]; }), [[],
       ['칸', '쓰는 법'],
       ['설비', '설비 이름(예: NC-01). 위 줄과 같으면 비워도 됩니다.'],
-      ['설비군', '선택. 가공 또는 용접. 비우면 설비 이름으로 판단합니다(로봇 · 용접 · ABB · KOBE · 야스카와 등 → 용접, 그 밖 → 가공).'],
+      ['설비군', '선택. 가공 또는 용접. 비우면 설비 이름으로 판단합니다(' + WELD_WORDS + ' → 용접, ' + MACH_WORDS + ' → 가공, 둘 다 있으면 확인 필요, 그 밖 → 가공). 아래 기획자 설비 목록의 이름을 그대로 쓰면 저절로 맞습니다.'],
       ['작업자', '선택. 설비를 비우고 작업자만 적으면 작업자별로 집계합니다.'],
       ['날짜', '2026-10-01 처럼. 위 줄과 같으면 비워도 됩니다.'],
       ['근무', '주간 또는 주간+야간. 비우면 마지막 종료 시각으로 판단합니다.'],
@@ -941,7 +989,9 @@
       [], ['가동률 기준', '가동 시간 ÷ 계획 시간. ' + planFormula(S) + '(점심 60분 · 쉬는 시간 오전 · 오후 각 10분 제외)'],
       [], ['근무 형태', '시작', '종료', '휴게', '인정시간(분)', '계획(분)'],
       ['주간', S.start, S.dayEnd, shiftInfo('day', S).restMin, shiftInfo('day', S).recognized, shiftInfo('day', S).plan],
-      ['주간+야간', S.start, S.nightEnd, shiftInfo('night', S).restMin, shiftInfo('night', S).recognized, shiftInfo('night', S).plan]]);
+      ['주간+야간', S.start, S.nightEnd, shiftInfo('night', S).restMin, shiftInfo('night', S).recognized, shiftInfo('night', S).plan],
+      [], ['기획자 설비 목록(' + PLANNER_EQUIP_DATE + ')', '설비군', '「설비」 칸에 이 이름을 그대로 적으면 설비군이 저절로 맞습니다']],
+      PLANNER_EQUIP.map(function (e) { return [e.name, GROUP_NAME[e.group]]; }));
   }
   function templateSheets(settings) { return { '비가동일보': [FORM_HEAD.slice()], '범례': legendRows(settings) }; }
 
@@ -1101,7 +1151,8 @@
 
   return {
     DEFAULTS: DEFAULTS, DEFAULT_CODES: DEFAULT_CODES, DEFAULT_WELD_CODES: DEFAULT_WELD_CODES, GROUP_NAME: GROUP_NAME, GROUP_IDS: GROUP_IDS,
-    autoGroup: autoGroup, groupOf: groupOf, keyOf: keyOf, keyLabel: keyLabel, keyName: keyName, planFormula: planFormula, codeName: codeName, TYPES: TYPES, FORM_HEAD: FORM_HEAD, UNKNOWN: UNKNOWN, AI: AI,
+    autoGroup: autoGroup, judgeName: judgeName, judgeGroup: judgeGroup, withPlannerEquip: withPlannerEquip, PLANNER_EQUIP: PLANNER_EQUIP, PLANNER_EQUIP_DATE: PLANNER_EQUIP_DATE,
+    MACH_WORDS: MACH_WORDS, WELD_WORDS: WELD_WORDS, groupOf: groupOf, keyOf: keyOf, keyLabel: keyLabel, keyName: keyName, planFormula: planFormula, codeName: codeName, TYPES: TYPES, FORM_HEAD: FORM_HEAD, UNKNOWN: UNKNOWN, AI: AI,
     normSettings: normSettings, parseRests: parseRests, shiftInfo: shiftInfo, shiftOf: shiftOf, shiftName: shiftName, codeLabel: codeLabel,
     parseTime: parseTime, parseDate: parseDate, parseRange: parseRange, fmtTime: fmtTime, serialToISO: serialToISO, isoToSerial: isoToSerial, weekday: weekday,
     normCode: normCode, normClass: normClass, extractCodes: extractCodes, overlapMin: overlapMin, unionLen: unionLen,

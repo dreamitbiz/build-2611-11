@@ -63,19 +63,36 @@
     var S = settings(), names = [];
     if (state.res) Object.keys(state.res.kinds).forEach(function (k) { state.res.kinds[k].bySubject.forEach(function (s) { if (names.indexOf(s.subject) < 0) names.push(s.subject); }); });
     Object.keys(equipGroups).forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
-    $('group-tbl').innerHTML = names.length ? '<div class="tablewrap"><table><thead><tr><th>설비 · 작업자</th><th>이름으로 판정</th><th>설비군</th></tr></thead><tbody>' + names.map(function (n) {
-      var auto = D.autoGroup(n), cur = equipGroups[n] || '';
-      return '<tr><td>' + esc(n) + '</td><td>' + D.GROUP_NAME[auto] + '</td><td><select data-eq="' + esc(n) + '" aria-label="' + esc(n) + ' 설비군">' +
-        '<option value=""' + (cur ? '' : ' selected') + '>자동(' + D.GROUP_NAME[auto] + ')</option>' +
+    // 이름 판정이 「확인 필요」(가공 · 용접 낱말 둘 다)인 줄은 표시하고 맨 위로 — 사용자가 고르게
+    var amb = names.filter(function (n) { return !equipGroups[n] && !D.judgeName(n).sure; });
+    $('group-tbl').innerHTML = names.length ? (amb.length ? '<div class="warn" id="group-amb">확인 필요 ' + amb.length + '건 — 이름에 가공 · 용접 낱말이 둘 다 있어 설비군을 정하지 못했습니다(지금은 가공설비로 셉니다). 아래에서 골라 주세요: ' + amb.map(esc).join(' · ') + '</div>' : '') +
+      '<div class="tablewrap"><table><thead><tr><th>설비 · 작업자</th><th>이름으로 판정</th><th>설비군</th></tr></thead><tbody>' + names.map(function (n) {
+      var j = D.judgeName(n), cur = equipGroups[n] || '', ambig = !cur && !j.sure;
+      var autoText = j.sure ? D.GROUP_NAME[j.group] : '확인 필요';
+      return '<tr' + (ambig ? ' class="amb"' : '') + '><td>' + esc(n) + '</td><td>' + (j.sure ? D.GROUP_NAME[j.group] + ' <small class="sub">' + esc(j.why) + '</small>' : '<b class="lo">확인 필요</b> <small class="sub">' + esc(j.why) + ' — 가공으로 셈</small>') + '</td><td><select data-eq="' + esc(n) + '" aria-label="' + esc(n) + ' 설비군">' +
+        '<option value=""' + (cur ? '' : ' selected') + '>자동(' + autoText + ')</option>' +
         D.GROUP_IDS.map(function (g) { return '<option value="' + g + '"' + (cur === g ? ' selected' : '') + '>' + D.GROUP_NAME[g] + '</option>'; }).join('') + '</select></td></tr>';
-    }).join('') + '</tbody></table></div>' : '<p class="sub">자료를 올리면 설비 · 작업자 목록이 여기에 나옵니다.</p>';
+    }).join('') + '</tbody></table></div>' : '<p class="sub">자료를 올리거나 「기획자 설비 목록 불러오기」를 누르면 설비 · 작업자 목록이 여기에 나옵니다.</p>';
     void S;
   }
   $('group-tbl').addEventListener('change', function (e) {
     var sel = e.target.closest('select[data-eq]'); if (!sel) return;
     e.stopPropagation();
     if (sel.value) equipGroups[sel.dataset.eq] = sel.value; else delete equipGroups[sel.dataset.eq];
-    onSettings();
+    onSettings(); renderGroups();
+  });
+  // 기획자 설비 목록(2026-11) 30대를 군과 함께 한 번에 등록 — 이미 있는 이름은 덮어쓰지 않는다
+  $('btn-planner-equip').addEventListener('click', function () {
+    var r = D.withPlannerEquip(equipGroups);
+    equipGroups = r.equipGroups;
+    $('group-status').textContent = '기획자 설비 목록(' + D.PLANNER_EQUIP_DATE + ') ' + r.total + '대 중 ' + r.added + '대를 등록했습니다' + (r.added < r.total ? '(이미 있던 ' + (r.total - r.added) + '대는 그대로)' : '') + '.';
+    onSettings(); renderGroups();
+  });
+  $('btn-groups-clear').addEventListener('click', function () {
+    var n = Object.keys(equipGroups).length;
+    equipGroups = {};
+    $('group-status').textContent = n ? '직접 고른 설비군 ' + n + '개를 지웠습니다 — 전부 이름으로 다시 판정합니다.' : '직접 고른 설비군이 없습니다.';
+    onSettings(); renderGroups();
   });
 
   /* ---------- 읽기 ---------- */

@@ -262,5 +262,36 @@ ok(rq.init.headers['x-api-key'] === 'k' && rq.init.headers['anthropic-dangerous-
 ok(JSON.parse(D.aiRequest('openai', 'k', { system: 's', user: 'u' }).init.body).model === 'gpt-4o-mini', 'OpenAI 모델');
 eq(D.aiLines('openai', { choices: [{ message: { content: '- 가\n2) 나\n\n' } }] }), ['가', '나'], 'AI 응답에서 줄만 뽑기');
 
+// v1.2 — 기획자 실제 설비 이름(부록 C)으로 설비군 판정. 설비 라인 이름일 뿐 개인정보 · 실데이터가 아니다.
+var MACH10 = ['호리젠탈', '135 NC', '150NC', '130NC(1호기)', '130NC(2호기)', '130NC(3호기)', 'MCT', '5호 밀링', '110NC', '130NC(4호기)'];
+var WELD20 = ['MAIN 1호기', 'MAIN 2호기', 'BOOM 1호기', 'BOOM 2호기', 'TRACK 1호기', 'TRACK 2호기', 'TRACK 3호기', 'TRACK 4호기', 'TRACK 5호기', 'SUB 1호기', 'SUB 2호기', 'SUB 3호기',
+  'CHASSIS 1호기', 'CHASSIS 2호기', 'ARM 1호기', 'ARM 2호기', 'BUCKET 1호기', 'BUCKET 2호기', 'BLADE 1호기', 'BLADE 2호기'];
+eq(MACH10.map(D.autoGroup), MACH10.map(function () { return 'mach'; }), '기획자 가공설비 10대 → 가공');
+eq(WELD20.map(D.autoGroup), WELD20.map(function () { return 'weld'; }), '기획자 용접설비 20대 → 용접(MAIN · BOOM · TRACK · SUB · CHASSIS · ARM · BUCKET · BLADE)');
+ok(MACH10.concat(WELD20).every(function (n) { return D.judgeName(n).sure; }), '30대 전부 확인 필요 없이 판정');
+eq(['main1호기', 'Boom 2', 'TRACK5', 'sub 3 호기', 'chassis-1', 'Arm2호기', 'BUCKET_1', 'blade 2호기'].map(D.autoGroup), ['weld', 'weld', 'weld', 'weld', 'weld', 'weld', 'weld', 'weld'], '대소문자 · 띄어쓰기 · 「호기」 유무 무관');
+eq(['WARM-1', 'SUBSTATION', 'CHARM', 'TRACKER'].map(D.autoGroup), ['mach', 'mach', 'mach', 'mach'], '영문 낱말 속에 든 ARM · SUB · TRACK 은 걸리지 않는다');
+eq(['CNC 선반', '머시닝센터 2', 'NC-01', 'MCT-H', '2공장-NC', 'FANUC R-2000'].map(D.autoGroup), ['mach', 'mach', 'mach', 'mach', 'mach', 'weld'], '가공 낱말 명시(CNC · 선반 · 머시닝) · FANUC 에는 NC 가 없다');
+var jm = D.judgeName('NC 용접기'), jm2 = D.judgeName('MAIN 1호기 MCT');
+eq([jm.group, jm.sure, jm2.group, jm2.sure], ['mach', false, 'mach', false], '가공 · 용접 낱말이 둘 다 있으면 확인 필요(가공으로 셈)');
+eq(D.judgeGroup('NC 용접기', D.normSettings({ equipGroups: { 'NC 용접기': 'weld' } })).src, 'setting', '확인 필요라도 기준 설정에서 고르면 그 값');
+var amb = run([{ aoa: NEWF.concat([['NC 용접기', '', '', '2026-10-05', '', '비가동', 'C', '09:00', '09:20', '', ''], ['MAIN 1호기', '', '', '2026-10-05', '', '비가동', 'C', '09:00', '09:20', '', '']]) }]);
+ok(amb.res.issues.filter(function (x) { return x.level === 'warn' && /설비군을 정하지 못했습니다/.test(x.text) && x.where === 'NC 용접기'; }).length === 1, '확인 필요 설비는 확인할 것에 한 번(이름과 함께)', JSON.stringify(amb.res.issues));
+eq(amb.inp.records.map(function (r) { return r.code; }), ['mach:C', 'weld:C'], '확인 필요는 가공으로 세고 MAIN 1호기는 용접 C(장비고장)');
+var amb2 = run([{ aoa: NEWF.concat([['NC 용접기', '용접', '', '2026-10-05', '', '비가동', 'C', '09:00', '09:20', '', '']]) }]);
+ok(!has(amb2.res.issues, /설비군을 정하지 못했습니다/) && amb2.inp.records[0].code === 'weld:C', '양식의 설비군 칸으로 정해지면 확인 필요가 아니다');
+var amb3 = D.analyze(amb.inp, D.normSettings({ equipGroups: { 'NC 용접기': 'weld' } }));
+ok(!has(amb3.issues, /설비군을 정하지 못했습니다/), '기준 설정에서 고르면 확인할 것에서 빠진다');
+eq(D.PLANNER_EQUIP.length + ':' + D.PLANNER_EQUIP.filter(function (e) { return e.group === 'mach'; }).length + ':' + D.PLANNER_EQUIP.filter(function (e) { return e.group === 'weld'; }).length, '30:10:20', '기획자 설비 목록 가공 10 · 용접 20');
+eq(D.PLANNER_EQUIP.map(function (e) { return e.name; }), MACH10.concat(WELD20), '기획자 설비 목록 이름이 댓글 순서 그대로');
+var wp = D.withPlannerEquip({ 'MCT': 'weld', 'NC-01': 'mach' });
+eq([wp.added, wp.total, wp.equipGroups['MCT'], wp.equipGroups['MAIN 1호기'], Object.keys(wp.equipGroups).length], [29, 30, 'weld', 'weld', 31], '불러오기는 이미 있는 이름을 덮어쓰지 않는다(MCT 는 고른 값 그대로)');
+eq(D.withPlannerEquip(wp.equipGroups).added, 0, '두 번 눌러도 더 늘지 않는다');
+var lg = D.legendRows(S), lgi = lg.findIndex(function (r) { return /^기획자 설비 목록\(2026-11\)/.test(String(r[0])); });
+ok(lgi > 0 && lg.slice(lgi + 1, lgi + 31).map(function (r) { return r[0] + '=' + r[1]; }).join(',') === D.PLANNER_EQUIP.map(function (e) { return e.name + '=' + D.GROUP_NAME[e.group]; }).join(','), '범례 시트에 기획자 설비 목록 30대와 설비군');
+ok(/MAIN · BOOM · TRACK/.test(lg.filter(function (r) { return r[0] === '설비군'; }).map(function (r) { return r[1]; }).join('')) && /NC · CNC · MCT/.test(lg.filter(function (r) { return r[0] === '설비군'; }).map(function (r) { return r[1]; }).join('')), '범례 설비군 설명에 새 판정 낱말');
+eq(['용접로봇-01', '용접로봇-02'].map(D.autoGroup), ['weld', 'weld'], '예제 용접로봇-01/02 는 여전히 용접');
+eq(EQ.bySubject.filter(function (x) { return x.group === 'weld'; }).map(function (x) { return x.subject; }), ['용접로봇-01', '용접로봇-02'], '예제 설비군 판정이 v1.1 과 같다');
+
 console.log('\n계산 통과 ' + passed + ' · 실패 ' + failed);
 process.exit(failed ? 1 : 0);
