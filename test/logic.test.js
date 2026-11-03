@@ -66,14 +66,15 @@ eq(D.extractCodes('NC-01: X').unknown, ['X'], '표에 없는 코드는 따로');
 // 가동률 · 파레토
 eq(D.util(400, 0), null, '계획 0 이면 가동률 계산 안 함');
 eq(D.util(414, 460), 0.9, '가동률 = 가동 ÷ 계획');
-var P = D.pareto({ A: 60, B: 30, C: 10, D: 0 }, S);
-eq(P.map(function (p) { return p.code; }), ['A', 'B', 'C'], '파레토는 큰 순 · 0 은 뺀다');
+var P = D.pareto({ 'mach:A': 60, 'mach:B': 30, 'mach:C': 10, 'mach:D': 0 }, S);
+eq(P.map(function (p) { return p.label + ' ' + p.code; }), ['제관품無 가공 A', '장비고장 가공 B', '지그교체 가공 C'], '파레토는 큰 순 · 0 은 뺀다(키는 군:코드, 표시는 이름)');
 eq(P.map(function (p) { return D.round(p.cum, 3); }), [0.6, 0.9, 1], '누적 비율 · 마지막은 100%');
-eq(D.pareto({ C: 20, A: 20 }, S).map(function (p) { return p.code; }), ['A', 'C'], '같은 시간이면 코드 순');
+eq(D.pareto({ 'mach:C': 20, 'mach:A': 20 }, S).map(function (p) { return p.label; }), ['제관품無', '지그교체'], '같은 시간이면 코드 순');
 eq(D.pareto({}, S), [], '비가동이 없으면 빈 파레토');
 
 // 형식 판별
-var FORM = [D.FORM_HEAD];
+// 설비군 칸이 없는 옛 양식(v1.0)도 그대로 읽는다
+var FORM = [['설비', '작업자', '날짜', '근무', '구분', '코드', '시작', '종료', '소요(분)', '내용']];
 eq(D.detectSheet(FORM).type, 'form', '입력 양식 머리글 → 비가동 일보');
 eq(D.detectSheet([['작업일자', 46296], ['번호', '구분', '코드', '항목', '시작시간', '종료시간', '소요(분)', '작업내용/비가동 사유']]).type, 'diary', '작업일보 머리글');
 eq(D.detectSheet([['일자', '작업자명', '시작', '종료', '인정시간(h)', '가동(분)', '휴게(분)', '비가동(분)', 'A(분)']]).type, 'daily', '일일 집계 머리글');
@@ -86,7 +87,7 @@ var t1 = run([{ aoa: FORM.concat([
   ['NC-01', '', '2026-10-05', '', '비가동', 'A', '11:30', '13:30', '', '입고 대기'], // 점심 60분과 겹친다
   ['', '', '', '', '비가동', 'F', '16:40', '17:00', '', '청소']]) }]);
 var d1 = t1.res.kinds.equip.days[0];
-eq([d1.down, d1.codes.A, d1.restCut], [80, 60, 60], '휴게와 겹친 60분은 비가동에서 뺀다');
+eq([d1.down, d1.codes['mach:A'], d1.restCut], [80, 60, 60], '휴게와 겹친 60분은 비가동에서 뺀다');
 eq([d1.plan, d1.run, d1.runSrc], [460, 380, 'calc'], '가동을 안 적으면 가동 = 계획 − 비가동');
 eq(t1.inp.records[1].subject + ' ' + t1.inp.records[1].date, 'NC-01 2026-10-05', '설비 · 날짜가 비면 윗줄을 잇는다');
 var t1b = D.analyze(t1.inp, D.normSettings({ separateRest: false }));
@@ -103,7 +104,7 @@ var is2 = t2.res.issues;
 ok(has(is2, /20분 겹칩니다/), '구간 겹침 검출', JSON.stringify(is2));
 ok(has(is2, /소요 기록 30분 ↔ 시간으로 계산 40분/), '소요 불일치 검출');
 ok(has(is2, /기록 없는 시간이 110분/), '누락(기록 없는 시간) 검출');
-ok(has(is2, /코드가 비었습니다/) && t2.res.kinds.equip.days[0].codes['?'] === 10, '코드 없는 비가동은 미분류');
+ok(has(is2, /코드가 비었습니다/) && t2.res.kinds.equip.days[0].codes['mach:?'] === 10, '코드 없는 비가동은 미분류');
 var t3 = run([{ aoa: FORM.concat([
   ['R-2', '', '2026-10-06', '', '가동', '', '08:00', '10:00', '', ''], ['', '', '', '', '가동', '', '10:10', '12:00', '', ''],
   ['', '', '', '', '가동', '', '13:00', '15:00', '', ''], ['', '', '', '', '가동', '', '15:10', '17:00', '', '']]) }]);
@@ -126,7 +127,7 @@ var DIARY = [['작업자01 생산작업일보'], ['작업일자', 46296, '', '�
 var t6 = run([{ name: '작업자01', aoa: DIARY }]);
 var W = t6.res.kinds.worker;
 eq(W.days.map(function (d) { return d.date; }), ['2026-10-01', '2026-10-02'], '날짜 블록마다 다른 날');
-eq([W.days[0].run, W.days[0].down, W.days[0].rest, W.days[0].codes.A], [410, 60, 70, 60], '작업일보 하루 — 가동 · 비가동 · 휴게(분리)');
+eq([W.days[0].run, W.days[0].down, W.days[0].rest, W.days[0].codes['mach:A']], [410, 60, 70, 60], '작업일보 하루 — 가동 · 비가동 · 휴게(분리)');
 eq(W.days[1].run, 480, '휴게를 안 적어도 휴게 구간은 뺀다(540 − 60)');
 eq(W.bySubject[0].subject, '작업자01', '작업자 이름은 「작업자」 칸에서');
 ok(!t6.inp.records.some(function (r) { return /합계/.test(r.cls); }) && t6.inp.records.length === 7, '합계 줄은 기록이 아니다');
@@ -153,7 +154,7 @@ var t8 = run([{ aoa: UTIL }]);
 var E = t8.res.kinds.equip;
 eq(E.bySubject[0].subject, 'NC 가공', '머리줄이 「설비명」 이면 위 제목 줄이 설비군 이름');
 eq(E.days.map(function (d) { return d.date; }), ['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-05'], '근무 없는 날(빈 칸)은 뺀다');
-eq([E.days[0].codes.A, E.days[0].codes.C, E.days[0].est], [30, 30, true], '비가동 내역 묶음 2개 → 반씩 나눔(추정)');
+eq([E.days[0].codes['mach:A'], E.days[0].codes['mach:C'], E.days[0].est], [30, 30, true], '비가동 내역 묶음 2개 → 반씩 나눔(추정)');
 eq(E.days[2].plan === 0 && D.util(E.days[2].run, E.days[2].plan) === null, true, '계획 0 인 날은 가동률 빈칸');
 near(E.totals.util, 1470 / 1530, 1e-9, '총 가동률 = 가동 합 ÷ 계획 합');
 ok(has(t8.res.issues, /기록된 가동률 50%/), '기록된 가동률이 계산과 다르면 참고로 알린다');
@@ -173,16 +174,56 @@ eq(det, ['form', 'diary', 'diary', 'diary', 'diary', 'diary', 'diary', 'repair']
 var all = run(s.sheets.map(function (x) { return { name: x.name, aoa: x.aoa }; }));
 var EQ = all.res.kinds.equip, WK = all.res.kinds.worker;
 eq([EQ.totals.subjects, EQ.totals.dates, WK.totals.subjects, WK.totals.dates], [6, 21, 6, 5], '예제: 설비 6대 × 10월 근무일 21일 · 작업자 6명 × 5일');
-eq(EQ.pareto[0].code, 'A', '예제 파레토 1위는 A(제관품無)');
+eq([EQ.pareto[0].label, EQ.pareto[0].code], ['제관품無', '가공 A · 용접 B'], '예제 파레토 1위는 제관품無(가공 A · 용접 B 합산)');
 ok(EQ.totals.util > 0.8 && EQ.totals.util < 0.95, '예제 가동률이 현실적인 범위', EQ.totals.util);
 eq(EQ.bySubject.reduce(function (a, x) { return a + x.down; }, 0), EQ.totals.down, '설비별 비가동 합 = 전체 비가동');
 eq(EQ.matrix.reduce(function (a, r) { return a + r.cells.reduce(function (b, v) { return b + v; }, 0); }, 0), EQ.totals.down, '설비×사유 표 합 = 전체 비가동');
 eq(EQ.byDate.reduce(function (a, x) { return a + x.plan; }, 0), EQ.totals.plan, '일별 계획 합 = 전체 계획');
 var wn = all.res.issues.filter(function (x) { return x.level === 'warn'; }).map(function (x) { return x.text; }).join('\n');
 ok(/겹칩니다/.test(wn) && /기록 없는 시간/.test(wn) && /소요 기록/.test(wn) && /코드가 비었습니다/.test(wn) && /총시간 기록/.test(wn), '예제에 넣은 기록 실수 5종을 모두 잡는다', wn);
-var B = EQ.pareto.filter(function (p) { return p.code === 'B'; })[0];
+var B = EQ.pareto.filter(function (p) { return p.label === '장비고장'; })[0];
 eq(B.min, s.sheets[7].aoa.slice(1).reduce(function (a, r) { return a + D.parseRange(r[5], 2026).minutes; }, 0), '예제 장비고장(B) 시간 = 수리 이력 구간 합');
 eq(D.sample().sheets[0].aoa.length, s.sheets[0].aoa.length, '예제는 시드 고정 — 다시 만들어도 같다');
+
+
+// v1.1 — 설비군별 사유 코드(기획자 답: 가공 A~G · 용접 A~H)
+eq(['용접로봇-01', 'ROB-3', 'ABB 2호', 'KOBE-1', '야스카와 L', 'NC-01', 'MCT-H', '2공장-NC'].map(D.autoGroup), ['weld', 'weld', 'weld', 'weld', 'weld', 'mach', 'mach', 'mach'], '설비 이름으로 설비군 판정');
+eq(D.groupOf('NC-01', D.normSettings({ equipGroups: { 'NC-01': 'weld' } })), 'weld', '화면에서 고친 설비군이 이름 판정보다 먼저');
+eq(S.weldCodes.map(function (c) { return c.code + c.label; }).join(' '), 'A제관품대기 B제관품無 C장비고장 D티칭수정 E계획정지 F공정결원 G청소 H기타', '용접설비 코드표 A~H');
+eq(S.codes.map(function (c) { return c.code + c.label; }).join(' '), 'A제관품無 B장비고장 C지그교체 D계획정지 E공정결원 F청소 G기타', '가공설비 코드표 A~G');
+var NEWF = [D.FORM_HEAD];
+var g1 = run([{ aoa: NEWF.concat([
+  ['NC-01', '', '', '2026-10-05', '', '비가동', 'C', '09:00', '09:20', '', ''],       // 가공 C = 지그교체
+  ['용접로봇-01', '', '', '2026-10-05', '', '비가동', 'C', '09:00', '09:30', '', ''], // 용접 C = 장비고장
+  ['', '', '', '', '', '비가동', 'D', '10:30', '10:40', '', ''],                      // 용접 D = 티칭수정(윗줄 설비 잇기)
+  ['NC-02', '', '', '2026-10-05', '', '비가동', 'B', '13:00', '13:40', '', ''],       // 가공 B = 장비고장
+  ['NC-09', '용접', '', '2026-10-05', '', '비가동', 'D', '14:00', '14:15', '', ''],   // 설비군 칸이 이름 판정보다 먼저
+  ['NC-03', '', '', '2026-10-05', '', '비가동', 'H', '15:00', '15:05', '', '']])}]); // 가공에는 H 가 없다
+var G = g1.res.kinds.equip, byLab = {};
+G.pareto.forEach(function (p) { byLab[p.label] = p; });
+eq(g1.inp.records.map(function (r) { return r.code; }), ['mach:C', 'weld:C', 'weld:D', 'mach:B', 'weld:D', 'mach:?'], '집계 키는 군:코드');
+eq(byLab['지그교체'] && byLab['지그교체'].min, 20, '용접 C 는 지그교체로 세지 않는다(가공 C 20분만)');
+eq(byLab['장비고장'] && [byLab['장비고장'].min, byLab['장비고장'].code], [70, '가공 B · 용접 C'], '장비고장은 가공 B + 용접 C 를 합치고 출처를 보인다');
+eq(byLab['티칭수정'] && byLab['티칭수정'].min, 25, '용접 D 티칭수정(윗줄 설비 잇기 · 설비군 칸)');
+ok(has(g1.inp.issues, /H」 가 가공설비 사유 코드 표에 없습니다/), '그 군 코드표에 없는 글자는 미분류 + 확인할 것');
+var g3 = run([{ aoa: NEWF.concat([['ABB-2', '', '', '2026-10-06', '', '비가동', 'H', '09:00', '09:10', '', ''], ['', '', '', '', '', '비가동', '티칭 수정', '10:00', '10:20', '', '']]) }]);
+eq(g3.inp.records.map(function (r) { return r.code; }).concat(g3.inp.issues.length), ['weld:H', 'weld:D', 0], '용접설비는 용접 코드표로 읽는다(H · 사유 이름)');
+var jig = G.codeCols.filter(function (c) { return c.label === '지그교체'; })[0], brk = G.codeCols.filter(function (c) { return c.label === '장비고장'; })[0];
+var robotRow = G.matrix.filter(function (r) { return r.subject === '용접로봇-01'; })[0];
+eq([robotRow.cells[G.codeCols.indexOf(jig)], robotRow.cells[G.codeCols.indexOf(brk)]], [0, 30], '설비×사유 표: 로봇의 C 는 장비고장 열에');
+eq(D.analyze(g1.inp, D.normSettings({ equipGroups: { 'NC-01': 'weld' } })).kinds.equip.pareto.filter(function (p) { return p.label === '지그교체'; }).length, 1, '설정만 바꿔서는 이미 읽은 기록의 군이 바뀌지 않는다(다시 읽어야 한다)');
+var g2 = D.merge([D.parseSheet(NEWF.concat([['NC-01', '', '', '2026-10-05', '', '비가동', 'C', '09:00', '09:20', '', '']]), 'form', {}, D.normSettings({ equipGroups: { 'NC-01': 'weld' } }))]);
+eq(g2.records[0].code, 'weld:C', '설비군을 용접으로 고친 뒤 다시 읽으면 C = 장비고장');
+var gu = run([{ aoa: [['용접로봇-01', 46296, 46297, 46298, 46299, 46300], ['계획 시간(분)', 460], ['가동 시간', 420], ['비가동 시간', 40], ['가동률', ''], ['비가동 내역', '용접로봇-01: D']] }]);
+eq(Object.keys(gu.res.kinds.equip.days[0].codes), ['weld:D'], '가동률 시트의 로봇 블록 「D」 는 티칭수정');
+eq(D.planFormula(S), '08:00~17:00 근무 540분 − 점심 등 휴게 60분 − 쉬는 시간 20분 = 460분', '가동률 기준 식(8to5 = 460분)');
+eq(D.shiftInfo('day', D.normSettings({ breakMin: 30 })).plan, 450, '쉬는 시간을 바꾸면 계획도 바뀐다');
+// 예제: 로봇은 용접 코드표를 쓴다
+var robots = EQ.bySubject.filter(function (x) { return x.group === 'weld'; }).map(function (x) { return x.subject; });
+eq(robots, ['용접로봇-01', '용접로봇-02'], '예제 로봇 2대는 용접설비');
+ok(EQ.pareto.some(function (p) { return p.label === '티칭수정' && p.code === '용접 D' && p.min > 0; }), '예제에 티칭수정(용접 D)');
+ok(all.inp.records.filter(function (r) { return r.group === 'weld' && r.code; }).every(function (r) { return /^weld:/.test(r.code); }) &&
+   EQ.matrix.filter(function (r) { return r.group === 'weld'; }).every(function (r) { return r.cells[EQ.codeCols.indexOf(EQ.codeCols.filter(function (c) { return c.label === '지그교체'; })[0])] === 0; }), '예제 로봇에는 지그교체가 없다');
 
 // 가동률 양식으로 내보낸 뒤 다시 읽으면 같은 값
 var us = D.toUtilSheet(EQ, '2026-10', S);
@@ -193,21 +234,25 @@ eq(back.bySubject.map(function (x) { return D.round(x.util, 4); }), EQ.bySubject
 
 // 문장 · 보고서 · 엑셀 · 양식
 var L = D.summaryLines(all.res, 'equip');
-ok(L.length >= 5 && /가동률은 \d+\.\d%/.test(L[0]) && /상위 사유는 A\(제관품無\)/.test(L[1]), '규칙 요약 문장', L.join(' / '));
+ok(L.length >= 5 && /가동률은 \d+\.\d%/.test(L[0]) && /상위 사유는 제관품無\(가공 A · 용접 B\)/.test(L[1]), '규칙 요약 문장', L.join(' / '));
 ok(/목표 가동률 85%에 못 미친 설비는 NC-02/.test(L.join('\n')), '목표 미달 설비를 이름으로 짚는다', L.join(' / '));
 var html = D.reportHtml(all.res, 'equip', { charts: { bar: '<svg id="b"></svg>' } });
 ok(/2026년 10월 설비 운영실적 보고/.test(html) && /<svg id="b">/.test(html) && /확인할 것\(\d+건\)/.test(html), '보고서 HTML(제목 · 그림 · 확인할 것)');
 ok(/svg \.bar\{fill:/.test(html) && /svg \.l-cum\{fill:none/.test(html), '보고서는 화면 CSS 없이도 그림 색을 갖는다(그림 규칙 동봉)');
 ok(/AI 초안 — 검토 필요/.test(D.reportHtml(all.res, 'equip', { aiLines: ['- 가'] })) && !/AI 초안/.test(html), 'AI 문장을 쓸 때만 「AI 초안」 표시');
 ok(D.reportHtml(all.res, 'equip', { team: '<b>x</b>' }).indexOf('<b>x</b>') < 0, '보고서 글자는 이스케이프');
+ok(html.indexOf('540분 − 점심 등 휴게 60분 − 쉬는 시간 20분 = 460분') >= 0 && /티칭수정/.test(html) && /가공 B · 용접 C/.test(html), '보고서에 460분 식 · 설비군별 코드 출처');
 var sh = D.sheets(all.res);
 ['요약', '설비별', '사유별', '일별', '월별', '설비x사유', '일자별상세', '가동률양식_2026-10', '확인할것', '수리이력', '기준', '작업자별', '사유별(작업자)'].forEach(function (n) { ok(Array.isArray(sh[n]) && sh[n].length > 1, '엑셀 시트 ' + n); });
+ok(sh['일자별상세'][0].indexOf('용접 D 티칭수정(분)') >= 0 && sh['일자별상세'][0].indexOf('가공 C 지그교체(분)') >= 0, '엑셀 일자별상세 열 키는 군+코드');
+ok(sh['기준'].some(function (r) { return r[0] === '용접설비' && r[1] === 'H'; }), '엑셀 기준 시트에 용접 코드표');
 ok(Object.keys(sh).every(function (n) { return n.length <= 31 && !/[\\\/?*\[\]:]/.test(n); }), '시트 이름은 31자 이내 · 금지 글자 없음');
 var tp = D.templateSheets(S);
 eq(tp['비가동일보'][0], D.FORM_HEAD, '빈 양식 머리글');
-ok(tp['범례'].some(function (r) { return r[0] === 'A' && r[1] === '제관품無'; }), '범례 시트에 사유 코드');
+ok(tp['범례'].some(function (r) { return r[0] === '가공설비' && r[1] === 'A' && r[2] === '제관품無'; }) && tp['범례'].some(function (r) { return r[0] === '용접설비' && r[1] === 'D' && r[2] === '티칭수정'; }), '범례 시트에 설비군별 사유 코드');
+ok(tp['범례'].some(function (r) { return /460분/.test(r.join(' ')); }), '범례에 가동률 기준 식(460분)');
 var custom = D.normSettings({ codes: [{ code: 'A', label: '자재대기' }, { code: 'H', label: '정전' }] });
-eq(D.templateSheets(custom)['범례'].slice(1, 3).map(function (r) { return r[0]; }), ['A', 'H'], '고친 사유 코드 표가 양식에 반영');
+eq(D.templateSheets(custom)['범례'].slice(1, 3).map(function (r) { return r[1]; }), ['A', 'H'], '고친 사유 코드 표가 양식에 반영');
 eq(D.normCode('정전', custom.codes), 'H', '고친 코드 표로 읽는다');
 
 // AI 요청 모양(보내지는 않는다)

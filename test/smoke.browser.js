@@ -36,7 +36,10 @@ srv.listen(0, async function () {
     ok(await count(pg, '#bar-chart rect.bar.lo') >= 1, '목표 미달 설비는 다른 색');
     var np = await count(pg, '#pareto rect.bar');
     ok(np >= 6 && await count(pg, '#pareto circle.cum') === np, '파레토 막대와 누적 점', np);
-    ok(/^A$/.test((await pg.textContent('#pareto-tbl tbody tr:first-child td:nth-child(2)')).trim()), '파레토 1위 A');
+    ok((await pg.textContent('#pareto-tbl tbody tr:first-child td:nth-child(2)')).trim() === '제관품無' && /가공 A · 용접 B/.test(await pg.textContent('#pareto-tbl tbody tr:first-child')), '파레토 1위 제관품無(가공 A · 용접 B 합산)');
+    ok(/티칭수정/.test(await pg.textContent('#pareto-tbl')) && /용접 D/.test(await pg.textContent('#pareto-tbl')), '로봇 사유는 용접 코드표(티칭수정 · 용접 D)');
+    ok(/용접설비/.test(await pg.textContent('#by-tbl')) && /가공설비/.test(await pg.textContent('#by-tbl')), '설비별 표에 설비군');
+    ok(/가공 B · 용접 C/.test(await pg.textContent('#matrix thead')), '설비×사유 표 머리에 군별 코드 출처');
     ok(await count(pg, '#trend circle.pt') === 21, '일별 추이 21일');
     ok(await count(pg, '#matrix tbody tr') === 6, '설비 × 사유 표 6줄');
     ok(await count(pg, '#issues .lv.warn') >= 5, '확인할 것(겹침 · 누락 · 소요 · 코드 없음 · 수리 총시간)');
@@ -50,6 +53,17 @@ srv.listen(0, async function () {
     await pg.click('#set-box summary');
     await pg.fill('#set-breakMin', '0'); await pg.dispatchEvent('#set-breakMin', 'change');
     ok(/480분/.test(await pg.textContent('#shift-info')), '휴식 0 이면 주간 계획 480분');
+    await pg.click('#btn-defset');
+    ok(/540분 − 점심 등 휴게 60분 − 쉬는 시간 20분 = 460분/.test(await pg.textContent('#plan-formula')), '가동률 기준 식(8to5 = 460분)이 화면에');
+    ok(await count(pg, '#codes tbody tr') === 7 && await count(pg, '#codes-weld tbody tr') === 8, '코드표 가공 7 · 용접 8');
+    ok(await count(pg, '#group-tbl select') === 12, '설비군 표에 설비 6 · 작업자 6');
+    var jig0 = await pg.textContent('#pareto-tbl');
+    await pg.selectOption('#group-tbl select[data-eq="NC-02"]', 'weld');
+    var jig1 = await pg.textContent('#pareto-tbl');
+    ok(jig0 !== jig1 && /용접설비/.test(await pg.textContent('#by-tbl tbody tr:nth-child(6)')), '설비군을 바꾸면 그 코드표로 다시 읽는다');
+    await pg.selectOption('#group-tbl select[data-eq="NC-02"]', '');
+    ok(await pg.textContent('#pareto-tbl') === jig0, '자동으로 되돌리면 원래대로');
+    await pg.fill('#set-breakMin', '0'); await pg.dispatchEvent('#set-breakMin', 'change');
     var util2 = await pg.textContent('#kpi .kpi:nth-child(4) b');
     ok(util2 !== util1, '기준을 바꾸면 가동률이 다시 계산된다', util1 + ' → ' + util2);
     await pg.click('#btn-defset');
@@ -72,7 +86,8 @@ srv.listen(0, async function () {
     var t = await save('#btn-template');
     var tw = XLSX.read(fs.readFileSync(t.file));
     var head = XLSX.utils.sheet_to_json(tw.Sheets['비가동일보'], { header: 1 })[0];
-    ok(head.join(',') === '설비,작업자,날짜,근무,구분,코드,시작,종료,소요(분),내용' && tw.SheetNames.indexOf('범례') >= 0, '빈 입력 양식(머리글 · 범례)');
+    ok(head.join(',') === '설비,설비군,작업자,날짜,근무,구분,코드,시작,종료,소요(분),내용' && tw.SheetNames.indexOf('범례') >= 0, '빈 입력 양식(머리글 · 설비군 · 범례)');
+    ok(XLSX.utils.sheet_to_json(tw.Sheets['범례'], { header: 1 }).some(function (r) { return r[0] === '용접설비' && r[2] === '티칭수정'; }), '범례에 용접 코드표');
     // 내보낸 가동률 양식과 samples 의 파일을 다시 올리면 형식을 알아본다
     await pg.click('#btn-reset');
     ok(await pg.isHidden('#s-dash'), '자료를 비우면 대시보드도 숨는다');
@@ -86,11 +101,12 @@ srv.listen(0, async function () {
     await pg.waitForSelector('#kpi .kpi');
     ok(/비가동 일보/.test(await pg.textContent('#files')) && await count(pg, '#kind option') === 2, '여러 파일 올리기(입력 양식 + 작업일보)');
     // 형식을 사람이 바꾸면 그대로 따른다
-    await pg.selectOption('#files .sheets select >> nth=0', 'skip');
+    await pg.selectOption('#files .sheets li:has-text("비가동일보") select', 'skip');
     ok(await count(pg, '#kind option') === 1, '시트를 「읽지 않음」으로 바꾸면 빠진다');
     // 좁은 화면에서 가로 넘침이 없다
     await pg.setViewportSize({ width: 360, height: 800 });
     await pg.goto(base); await pg.click('#btn-sample'); await pg.waitForSelector('#kpi .kpi');
+    await pg.waitForTimeout(1200); // 예제 단추가 대시보드로 부드럽게 굴러가는 동안 누르면 요소가 움직여 클릭이 늦어진다
     await pg.click('#set-box summary');
     var over = await pg.evaluate(function () { return document.documentElement.scrollWidth - document.documentElement.clientWidth; });
     ok(over <= 0, '360px 에서 가로 넘침 없음', over);

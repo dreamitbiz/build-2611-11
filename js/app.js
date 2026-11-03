@@ -12,10 +12,13 @@
   var SET_KEYS = ['start', 'dayEnd', 'nightEnd', 'breakMin', 'rests', 'basis', 'target', 'separateRest'];
   function loadSettings() { try { return JSON.parse(localStorage.getItem(LS_SET) || 'null') || {}; } catch (e) { return {}; } }
   var saved = loadSettings();
+  var equipGroups = {}; // 설비 · 작업자 이름 → mach | weld (자동 판정을 바꾼 것만)
   function fillSettings(s) {
     var S = D.normSettings(s);
     SET_KEYS.forEach(function (k) { var el = $('set-' + k); if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; });
     $('codes').querySelector('tbody').innerHTML = S.codes.map(codeRow).join('');
+    $('codes-weld').querySelector('tbody').innerHTML = S.weldCodes.map(codeRow).join('');
+    equipGroups = S.equipGroups;
     shiftInfo();
   }
   function codeRow(c) {
@@ -25,9 +28,10 @@
   function readSettings() {
     var o = {};
     SET_KEYS.forEach(function (k) { var el = $('set-' + k); o[k] = el.type === 'checkbox' ? el.checked : el.value; });
-    o.codes = Array.prototype.map.call($('codes').querySelectorAll('tbody tr'), function (tr) {
+    var rows = function (id) { return Array.prototype.map.call($(id).querySelectorAll('tbody tr'), function (tr) {
       var i = tr.querySelectorAll('input'); return { code: i[0].value, label: i[1].value, desc: i[2].value };
-    });
+    }); };
+    o.codes = rows('codes'); o.weldCodes = rows('codes-weld'); o.equipGroups = equipGroups;
     return o;
   }
   function settings() { return D.normSettings(readSettings()); }
@@ -36,7 +40,7 @@
     $('shift-info').innerHTML = '<div class="tablewrap"><table><thead><tr><th>근무 형태</th><th>시간</th><th>휴게</th><th>인정시간</th><th>계획</th></tr></thead><tbody>' +
       [['주간', a], ['주간+야간', b]].map(function (r) {
         return '<tr><td>' + r[0] + '</td><td>' + D.fmtTime(r[1].start) + ' ~ ' + D.fmtTime(r[1].end) + '</td><td class="num">' + r[1].restMin + '분</td><td class="num">' + r[1].recognized + '분 (' + D.round(r[1].recognized / 60, 2) + 'h)</td><td class="num"><b>' + r[1].plan + '분</b> <span class="calc">계산</span></td></tr>';
-      }).join('') + '</tbody></table></div>' + (S.errors.length ? '<div class="warn">' + S.errors.map(esc).join('<br>') + '</div>' : '');
+      }).join('') + '</tbody></table></div><p class="sub" id="plan-formula">가동률 = 가동 시간 ÷ 계획 시간. 계획 시간은 1일 작업시간에서 점심 60분 · 쉬는 시간 20분(오전 · 오후 각 10분)을 뺍니다 — <b>' + esc(D.planFormula(S)) + '</b></p>' + (S.errors.length ? '<div class="warn">' + S.errors.map(esc).join('<br>') + '</div>' : '');
   }
   function onSettings() {
     shiftInfo();
@@ -44,10 +48,35 @@
     if (state.files.length) compute();
   }
   $('s-set').addEventListener('change', function (e) { if (e.target.matches('input,select')) onSettings(); });
-  $('codes').addEventListener('click', function (e) { if (e.target.classList.contains('x')) { e.target.closest('tr').remove(); onSettings(); } });
+  ['codes', 'codes-weld'].forEach(function (id) {
+    $(id).addEventListener('click', function (e) { if (e.target.classList.contains('x')) { e.target.closest('tr').remove(); onSettings(); } });
+  });
   $('btn-addcode').addEventListener('click', function () { $('codes').querySelector('tbody').insertAdjacentHTML('beforeend', codeRow({ code: '', label: '', desc: '' })); });
-  $('btn-defcode').addEventListener('click', function () { $('codes').querySelector('tbody').innerHTML = D.DEFAULT_CODES.map(codeRow).join(''); onSettings(); });
-  $('btn-defset').addEventListener('click', function () { var cur = readSettings(); fillSettings({ codes: cur.codes }); onSettings(); });
+  $('btn-addcode-weld').addEventListener('click', function () { $('codes-weld').querySelector('tbody').insertAdjacentHTML('beforeend', codeRow({ code: '', label: '', desc: '' })); });
+  $('btn-defcode').addEventListener('click', function () {
+    $('codes').querySelector('tbody').innerHTML = D.DEFAULT_CODES.map(codeRow).join('');
+    $('codes-weld').querySelector('tbody').innerHTML = D.DEFAULT_WELD_CODES.map(codeRow).join(''); onSettings();
+  });
+  $('btn-defset').addEventListener('click', function () { var cur = readSettings(); fillSettings({ codes: cur.codes, weldCodes: cur.weldCodes, equipGroups: cur.equipGroups }); onSettings(); });
+  // 설비군 표: 읽은 자료의 설비 · 작업자마다 자동 판정 + 직접 고르기
+  function renderGroups() {
+    var S = settings(), names = [];
+    if (state.res) Object.keys(state.res.kinds).forEach(function (k) { state.res.kinds[k].bySubject.forEach(function (s) { if (names.indexOf(s.subject) < 0) names.push(s.subject); }); });
+    Object.keys(equipGroups).forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
+    $('group-tbl').innerHTML = names.length ? '<div class="tablewrap"><table><thead><tr><th>설비 · 작업자</th><th>이름으로 판정</th><th>설비군</th></tr></thead><tbody>' + names.map(function (n) {
+      var auto = D.autoGroup(n), cur = equipGroups[n] || '';
+      return '<tr><td>' + esc(n) + '</td><td>' + D.GROUP_NAME[auto] + '</td><td><select data-eq="' + esc(n) + '" aria-label="' + esc(n) + ' 설비군">' +
+        '<option value=""' + (cur ? '' : ' selected') + '>자동(' + D.GROUP_NAME[auto] + ')</option>' +
+        D.GROUP_IDS.map(function (g) { return '<option value="' + g + '"' + (cur === g ? ' selected' : '') + '>' + D.GROUP_NAME[g] + '</option>'; }).join('') + '</select></td></tr>';
+    }).join('') + '</tbody></table></div>' : '<p class="sub">자료를 올리면 설비 · 작업자 목록이 여기에 나옵니다.</p>';
+    void S;
+  }
+  $('group-tbl').addEventListener('change', function (e) {
+    var sel = e.target.closest('select[data-eq]'); if (!sel) return;
+    e.stopPropagation();
+    if (sel.value) equipGroups[sel.dataset.eq] = sel.value; else delete equipGroups[sel.dataset.eq];
+    onSettings();
+  });
 
   /* ---------- 읽기 ---------- */
   function readFile(f) {
@@ -135,7 +164,7 @@
     var res = state.res, S = res.settings, A = res.kinds[state.kind], T = A.totals, U = KIND[state.kind];
     $('kind').innerHTML = Object.keys(res.kinds).map(function (k) { return '<option value="' + k + '"' + (k === state.kind ? ' selected' : '') + '>' + KIND[k] + '별</option>'; }).join('');
     $('month').innerHTML = '<option value="">전체</option>' + res.months.map(function (m) { return '<option value="' + m + '"' + (m === state.month ? ' selected' : '') + '>' + m + '</option>'; }).join('');
-    $('basis-note').textContent = '계획 시간: ' + D.basisText(S) + ' · 목표 ' + S.target + '%';
+    $('basis-note').textContent = '계획 시간: ' + D.basisText(S) + ' · 8to5 = ' + D.planFormula(S).replace(/^.*근무 /, '') + ' · 목표 ' + S.target + '%';
     var lo = T.util != null && T.util * 100 < S.target;
     $('kpi').innerHTML = '<div class="kpis">' +
       '<div class="kpi"><b>' + h1(T.plan) + '<small>h</small></b>계획 시간<span class="k-sub">' + U + ' ' + T.subjects + (state.kind === 'equip' ? '대' : '명') + ' · ' + T.dates + '일</span></div>' +
@@ -148,17 +177,17 @@
     $('bar-chart').innerHTML = barChart(A.bySubject, S.target) + '<div class="legend"><span class="lg">가동률</span><span class="lg l-lo">목표 미달</span><span class="lg l-tgt">목표 ' + S.target + '%</span></div>';
     $('pareto').innerHTML = paretoChart(A.pareto) + '<div class="legend"><span class="lg">비가동 시간</span><span class="lg l-cum">누적 %</span></div>';
     $('trend').innerHTML = trendChart(A.byDate, S.target) + '<div class="legend"><span class="lg l-util">일별 가동률</span><span class="lg l-tgt">목표 ' + S.target + '%</span></div>';
-    $('pareto-tbl').innerHTML = '<table><thead><tr><th>순위</th><th>코드</th><th>사유</th><th>건수</th><th>시간(h)</th><th>비율</th><th>누적</th></tr></thead><tbody>' +
-      A.pareto.map(function (p, i) { return '<tr><td class="num">' + (i + 1) + '</td><td><b>' + esc(p.code) + '</b></td><td>' + esc(p.label) + '</td><td class="num">' + p.count + '</td><td class="num">' + h1(p.min) + '</td><td class="num">' + D.pct(p.pct) + '</td><td class="num">' + D.pct(p.cum) + '</td></tr>'; }).join('') +
+    $('pareto-tbl').innerHTML = '<table><thead><tr><th>순위</th><th>사유</th><th>코드(설비군)</th><th>건수</th><th>시간(h)</th><th>비율</th><th>누적</th></tr></thead><tbody>' +
+      A.pareto.map(function (p, i) { return '<tr><td class="num">' + (i + 1) + '</td><td><b>' + esc(p.label) + '</b></td><td>' + esc(p.code) + '</td><td class="num">' + p.count + '</td><td class="num">' + h1(p.min) + '</td><td class="num">' + D.pct(p.pct) + '</td><td class="num">' + D.pct(p.cum) + '</td></tr>'; }).join('') +
       (A.pareto.length ? '' : '<tr><td colspan="7">비가동 기록이 없습니다.</td></tr>') + '</tbody></table>';
-    $('by-tbl').innerHTML = '<table><thead><tr><th>' + U + '</th><th>일수</th><th>계획(h)</th><th>가동(h)</th><th>비가동(h)</th><th>가동률</th><th>주 사유</th></tr></thead><tbody>' +
+    $('by-tbl').innerHTML = '<table><thead><tr><th>' + U + '</th><th>설비군</th><th>일수</th><th>계획(h)</th><th>가동(h)</th><th>비가동(h)</th><th>가동률</th><th>주 사유</th></tr></thead><tbody>' +
       A.bySubject.map(function (s) {
         var l = s.util != null && s.util * 100 < S.target;
-        return '<tr><td>' + esc(s.subject) + '</td><td class="num">' + s.days + '</td><td class="num">' + h1(s.plan) + '</td><td class="num">' + h1(s.run) + '</td><td class="num">' + h1(s.down) +
-          '</td><td class="num' + (l ? ' lo' : '') + '">' + D.pct(s.util) + '</td><td>' + (s.top ? esc(s.top.code + ' ' + s.top.label) : '-') + '</td></tr>';
+        return '<tr><td>' + esc(s.subject) + '</td><td>' + (D.GROUP_NAME[s.group] || '') + '</td><td class="num">' + s.days + '</td><td class="num">' + h1(s.plan) + '</td><td class="num">' + h1(s.run) + '</td><td class="num">' + h1(s.down) +
+          '</td><td class="num' + (l ? ' lo' : '') + '">' + D.pct(s.util) + '</td><td>' + (s.top ? esc(s.top.label) + ' <small class="sub">' + esc(s.top.code) + '</small>' : '-') + '</td></tr>';
       }).join('') + '</tbody></table>';
     var max = 0; A.matrix.forEach(function (r) { r.cells.forEach(function (v) { if (v > max) max = v; }); });
-    $('matrix').innerHTML = '<table><thead><tr><th>' + U + '</th>' + A.codeCols.map(function (c) { return '<th title="' + esc(D.codeLabel(c, S)) + '">' + esc(c) + ' ' + esc(D.codeLabel(c, S)) + '</th>'; }).join('') + '<th>합계</th></tr></thead><tbody>' +
+    $('matrix').innerHTML = '<table><thead><tr><th>' + U + '</th>' + A.codeCols.map(function (c) { return '<th title="' + esc(c.from) + '">' + esc(c.label) + '<br><small class="sub">' + esc(c.from) + '</small></th>'; }).join('') + '<th>합계</th></tr></thead><tbody>' +
       A.matrix.map(function (r) {
         return '<tr><td>' + esc(r.subject) + '</td>' + r.cells.map(function (v) { return '<td class="num" style="background:rgba(200,52,31,' + (max ? D.round(v / max * 0.45, 3) : 0) + ')">' + (v ? h1(v) : '') + '</td>'; }).join('') + '<td class="num"><b>' + h1(r.total) + '</b></td></tr>';
       }).join('') + '</tbody></table>';
@@ -172,11 +201,12 @@
     }).join('') + '</ul>' : '<div class="ok">기록에서 걸리는 것이 없습니다.</div>';
     $('days').innerHTML = '<table><thead><tr><th>날짜</th><th>' + U + '</th><th>근무</th><th>계획(분)</th><th>가동(분)</th><th>비가동(분)</th><th>가동률</th><th>사유(분)</th></tr></thead><tbody>' +
       A.days.map(function (d) {
-        var cs = Object.keys(d.codes).filter(function (c) { return d.codes[c] > 0; }).map(function (c) { return c + ' ' + D.round(d.codes[c], 1); }).join(' · ');
+        var cs = Object.keys(d.codes).filter(function (c) { return d.codes[c] > 0; }).map(function (c) { return D.keyName(c) + ' ' + D.keyLabel(c, S) + ' ' + D.round(d.codes[c], 1); }).join(' · ');
         return '<tr><td>' + d.date + ' (' + D.weekday(d.date) + ')</td><td>' + esc(d.subject) + '</td><td>' + D.shiftName(d.shift) + '</td><td class="num">' + d.plan + (d.planSrc === 'shift' && S.basis === 'recorded' && d.src === 'summary' ? '<span class="calc">근무 형태</span>' : '') +
           '</td><td class="num">' + D.round(d.run, 1) + (d.runSrc === 'calc' ? '<span class="calc">계산</span>' : '') + '</td><td class="num">' + D.round(d.down, 1) + '</td><td class="num">' + D.pct(D.util(d.run, d.plan)) + '</td><td>' + esc(cs) + (d.est ? '<span class="calc">추정</span>' : '') + '</td></tr>';
       }).join('') + '</tbody></table>';
     renderReport();
+    renderGroups();
   }
 
   /* ---------- SVG ---------- */
@@ -196,6 +226,8 @@
     b += '<line class="tgt" x1="' + x(target / 100) + '" x2="' + x(target / 100) + '" y1="' + (top - 10) + '" y2="' + (H - 20) + '"/>';
     return svg(W, H, b, '가동률 막대 그래프');
   }
+  // 「가공 B · 용접 C」 → 「가B·용C」(막대 아래 좁은 자리용)
+  function shortFrom(p) { return (p.keys || []).map(function (k) { var i = k.indexOf(':'); return (k.slice(0, i) === 'weld' ? '용' : '가') + k.slice(i + 1); }).join('·'); }
   function niceMax(v) { if (v <= 0) return 1; var p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
   function paretoChart(P) {
     var W = 640, H = 300, L = 50, R = 46, T = 18, B = 40;
@@ -212,7 +244,7 @@
     P.forEach(function (p, i) {
       var cx = L + bw * i + bw / 2, hr = p.min / 60;
       b += '<rect class="bar" x="' + (L + bw * i + bw * 0.15).toFixed(1) + '" y="' + y(hr).toFixed(1) + '" width="' + (bw * 0.7).toFixed(1) + '" height="' + (H - B - y(hr)).toFixed(1) + '" rx="2"><title>' + esc(p.code + ' ' + p.label) + ' ' + D.fmtH(p.min) + 'h · ' + D.pct(p.pct) + '</title></rect>' +
-        '<text class="axt" x="' + cx + '" y="' + (H - B + 16) + '" text-anchor="middle">' + esc(p.code) + '</text><text class="ax" x="' + cx + '" y="' + (H - B + 30) + '" text-anchor="middle">' + esc(p.label.length > 5 ? p.label.slice(0, 5) : p.label) + '</text>';
+        '<text class="axt" x="' + cx + '" y="' + (H - B + 16) + '" text-anchor="middle">' + esc(p.label.length > 5 ? p.label.slice(0, 5) : p.label) + '</text><text class="ax" x="' + cx + '" y="' + (H - B + 30) + '" text-anchor="middle">' + esc(shortFrom(p)) + '</text>';
       pts.push([cx, yc(p.cum)]);
     });
     b += '<polyline class="l-cum" points="' + pts.map(function (q) { return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') + '"/>' +
@@ -318,4 +350,5 @@
   });
 
   fillSettings(saved);
+  renderGroups();
 })();

@@ -8,6 +8,8 @@
   'use strict';
 
   /* ---------- 기준(설정) ---------- */
+  // 사유 코드는 설비군마다 다르다(기획자 답, v1.1). 같은 글자가 군마다 뜻이 다르므로
+  // 집계 키는 늘 「군:코드」(mach:B · weld:C)이고, 화면 · 보고서에는 이름(라벨)으로 보인다.
   var DEFAULT_CODES = [
     { code: 'A', label: '제관품無', desc: '제관품 입고 대기' },
     { code: 'B', label: '장비고장', desc: '설비 고장 · 수리' },
@@ -17,30 +19,55 @@
     { code: 'F', label: '청소', desc: '설비 · 주변 청소' },
     { code: 'G', label: '기타', desc: '그 밖의 사유' }
   ];
+  var DEFAULT_WELD_CODES = [
+    { code: 'A', label: '제관품대기', desc: '제관품 대기' },
+    { code: 'B', label: '제관품無', desc: '제관품 없음' },
+    { code: 'C', label: '장비고장', desc: '로봇 · 용접기 고장 · 수리' },
+    { code: 'D', label: '티칭수정', desc: '로봇 티칭 수정' },
+    { code: 'E', label: '계획정지', desc: '예방보전 등 계획된 정지' },
+    { code: 'F', label: '공정결원', desc: '작업자 결원' },
+    { code: 'G', label: '청소', desc: '설비 · 주변 청소' },
+    { code: 'H', label: '기타', desc: '그 밖의 사유' }
+  ];
+  var GROUP_IDS = ['mach', 'weld'];
+  var GROUP_NAME = { mach: '가공설비', weld: '용접설비' };
+  var GROUP_SHORT = { mach: '가공', weld: '용접' };
+  // 설비 이름으로 용접설비를 알아본다. 화면에서 설비마다 바꿀 수 있다(equipGroups).
+  var WELD_RE = /로봇|ROB|용접|WELD|ABB|KOBE|코베|야스카와|YASKAWA|FANUC|화낙|OTC|파나소닉|PANASONIC/i;
   var DEFAULTS = {
-    codes: DEFAULT_CODES,
+    codes: DEFAULT_CODES,       // 가공설비 코드표(옛 이름 그대로)
+    weldCodes: DEFAULT_WELD_CODES, // 용접설비 코드표
+    equipGroups: {},            // 설비 · 작업자 이름 → mach | weld (자동 판정을 바꾼 것만)
     start: '08:00',       // 근무 시작
     dayEnd: '17:00',      // 주간 종료
     nightEnd: '20:00',    // 주간+야간 종료
     rests: '12:00-13:00, 17:00-17:30', // 정해진 휴게(인정시간에서 뺀다)
-    breakMin: 20,         // 오전 · 오후 휴식(각 10분) — 계획 시간에서 뺀다
-    basis: 'recorded',    // recorded: 기록된 계획 시간 우선 · shift: 근무 형태 기준(인정시간 − 휴식)
+    breakMin: 20,         // 오전 · 오후 쉬는 시간(각 10분) — 계획 시간에서 뺀다. 8to5 = 540 − 60 − 20 = 460분
+    basis: 'recorded',    // recorded: 기록된 계획 시간 우선 · shift: 근무 형태 기준(인정시간 − 쉬는 시간)
     separateRest: true,   // 가동 · 비가동 기록이 휴게 구간과 겹치면 그만큼 뺀다
     target: 85            // 목표 가동률(%)
   };
   var UNKNOWN = '?';
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function cleanCodes(list, def, name, errors) {
+    var out = (Array.isArray(list) ? list : def).map(function (c) {
+      return { code: String(c.code || '').trim().toUpperCase(), label: String(c.label || '').trim(), desc: String(c.desc || '').trim() };
+    }).filter(function (c) { return c.code; });
+    var seen = {};
+    out = out.filter(function (c) { if (seen[c.code]) { errors.push(name + ' 사유 코드 ' + c.code + ' 가 두 번 있습니다 — 첫 줄만 씁니다'); return false; } seen[c.code] = 1; return true; });
+    if (!out.length) { errors.push(name + ' 사유 코드가 비어 기본값을 씁니다'); out = clone(def); }
+    return out;
+  }
   function normSettings(s) {
     s = s || {};
     var o = clone(DEFAULTS), errors = [];
     Object.keys(s).forEach(function (k) { if (s[k] !== undefined && s[k] !== null) o[k] = s[k]; });
-    o.codes = (Array.isArray(o.codes) ? o.codes : DEFAULT_CODES).map(function (c) {
-      return { code: String(c.code || '').trim().toUpperCase(), label: String(c.label || '').trim(), desc: String(c.desc || '').trim() };
-    }).filter(function (c) { return c.code; });
-    var seen = {};
-    o.codes = o.codes.filter(function (c) { if (seen[c.code]) { errors.push('사유 코드 ' + c.code + ' 가 두 번 있습니다 — 첫 줄만 씁니다'); return false; } seen[c.code] = 1; return true; });
-    if (!o.codes.length) { errors.push('사유 코드가 비어 기본 A~G 를 씁니다'); o.codes = clone(DEFAULT_CODES); }
+    o.codes = cleanCodes(o.codes, DEFAULT_CODES, '가공설비', errors);
+    o.weldCodes = cleanCodes(o.weldCodes, DEFAULT_WELD_CODES, '용접설비', errors);
+    o.groups = { mach: { id: 'mach', name: GROUP_NAME.mach, short: GROUP_SHORT.mach, codes: o.codes }, weld: { id: 'weld', name: GROUP_NAME.weld, short: GROUP_SHORT.weld, codes: o.weldCodes } };
+    var eg = {}; Object.keys(o.equipGroups || {}).forEach(function (k) { if (GROUP_IDS.indexOf(o.equipGroups[k]) >= 0) eg[k] = o.equipGroups[k]; });
+    o.equipGroups = eg;
     function tm(k) { var t = parseTime(o[k]); if (!t.ok) { errors.push(k + ' 시각을 읽지 못해 기본값을 씁니다'); t = parseTime(DEFAULTS[k]); } return t.min; }
     o.startMin = tm('start'); o.dayEndMin = tm('dayEnd'); o.nightEndMin = tm('nightEnd');
     if (o.dayEndMin <= o.startMin) { errors.push('주간 종료가 시작보다 빠릅니다 — 기본값을 씁니다'); o.startMin = 480; o.dayEndMin = 1020; }
@@ -55,6 +82,29 @@
     o.errors = errors;
     return o;
   }
+  // 설비군: 화면에서 고친 값 → 이름 자동 판정(로봇 · 용접 · ABB …) → 가공
+  function autoGroup(name) { return WELD_RE.test(String(name || '')) ? 'weld' : 'mach'; }
+  function groupOf(name, S) { return (S && S.equipGroups && S.equipGroups[name]) || autoGroup(name); }
+  function groupFromText(v) {
+    var t = String(v == null ? '' : v).replace(/\s+/g, '');
+    if (!t) return null;
+    if (/용접|weld|로봇/i.test(t)) return 'weld';
+    if (/가공|mach|NC|MCT/i.test(t)) return 'mach';
+    return null;
+  }
+  function codesOf(group, S) { return S && S.groups ? S.groups[group] ? S.groups[group].codes : S.groups.mach.codes : DEFAULT_CODES; }
+  function keyOf(group, code) { return group + ':' + code; }
+  function splitKey(key) { var i = String(key).indexOf(':'); return i < 0 ? { group: 'mach', code: String(key) } : { group: key.slice(0, i), code: key.slice(i + 1) }; }
+  // 키 → 이름(라벨). 「weld:C」 → 장비고장
+  function keyLabel(key, S) {
+    var k = splitKey(key);
+    if (k.code === UNKNOWN) return '미분류';
+    var c = codesOf(k.group, S).filter(function (x) { return x.code === k.code; })[0];
+    return c ? c.label : k.code;
+  }
+  // 키 → 어느 군 코드인지. 「weld:C」 → 용접 C
+  function keyName(key) { var k = splitKey(key); return (GROUP_SHORT[k.group] || k.group) + ' ' + k.code; }
+  function codeLabel(key, S) { return keyLabel(key, S); }
   // 「12:00-13:00, 17:00-17:30」 → [[720,780],[1020,1050]]
   function parseRests(text) {
     var list = [], errors = [];
@@ -67,11 +117,6 @@
     });
     list.sort(function (x, y) { return x[0] - y[0]; });
     return { list: list, errors: errors };
-  }
-  function codeLabel(code, S) {
-    if (code === UNKNOWN) return '미분류';
-    var c = (S && S.codes || DEFAULT_CODES).filter(function (x) { return x.code === code; })[0];
-    return c ? c.label : code;
   }
 
   /* ---------- 근무 형태 ---------- */
@@ -199,6 +244,7 @@
     return null;
   }
   // 「비가동 내역」 글자에서 설비:코드 묶음을 뽑는다. 「MCT: A 135NC: A」 → [{MCT,A},{135NC,A}]
+  // codes 는 코드표 배열, 또는 설비 이름 → 코드표 함수(설비군마다 코드표가 다르다)
   function extractCodes(text, codes) {
     var s = String(text == null ? '' : text).trim(), pairs = [], unknown = [], seen = {};
     if (!s) return { pairs: pairs, unknown: unknown };
@@ -206,7 +252,7 @@
     while ((m = re.exec(s))) marks.push({ name: m[1], at: m.index, after: re.lastIndex });
     function take(body, equip) {
       body.split(/[\s,，\/·+&]+/).filter(Boolean).forEach(function (t) {
-        var c = normCode(t, codes);
+        var c = normCode(t, typeof codes === 'function' ? codes(equip) : codes);
         if (!c) { unknown.push(t); return; }
         var k = equip + '|' + c; if (seen[k]) return; seen[k] = 1;
         pairs.push({ equip: equip, code: c });
@@ -233,6 +279,7 @@
   function nh(v) { return String(v == null ? '' : v).replace(/\s+/g, '').replace(/[(（][^)）]*[)）]/g, ''); }
   var COLS = {
     equip: /^(설비|설비명|장비|장비명|호기)$/,
+    group: /^(설비군|설비구분|군)$/,
     worker: /^(작업자|작업자명|성명|이름)$/,
     date: /^(날짜|일자|작업일|작업일자)$/,
     shift: /^(근무|근무형태|작업계획)$/,
@@ -295,17 +342,20 @@
     if (!who) { issue(out.issues, 'warn', where, '설비 · 작업자가 비어 뺐습니다'); return null; }
     var st = parseTime(o.startV), et = parseTime(o.endV);
     if (!st.ok || !et.ok) { issue(out.issues, 'warn', where, '시작 · 종료 시간을 읽지 못해 뺐습니다(' + o.startV + ' ~ ' + o.endV + ')'); return null; }
-    var code = normCode(o.codeV, S.codes), cls = normClass(o.clsV, code);
+    // 설비군: 양식의 「설비군」 칸 → 화면에서 고친 값 → 이름 자동 판정. 코드는 그 군의 코드표로 읽는다.
+    var group = groupFromText(o.groupV) || groupOf(who, S);
+    var code = normCode(o.codeV, codesOf(group, S)), cls = normClass(o.clsV, code);
     if (cls === null) { issue(out.issues, 'warn', where, '구분 「' + o.clsV + '」 을 알 수 없어 뺐습니다(가동 · 비가동 · 휴게)'); return null; }
     if (cls === 'down') {
-      if (code === null) { issue(out.issues, 'warn', where, '코드 「' + o.codeV + '」 가 사유 코드 표에 없습니다 — 미분류로 셉니다'); code = UNKNOWN; }
+      if (code === null) { issue(out.issues, 'warn', where, '코드 「' + o.codeV + '」 가 ' + GROUP_NAME[group] + ' 사유 코드 표에 없습니다 — 미분류로 셉니다'); code = UNKNOWN; }
       else if (code === '') { issue(out.issues, 'warn', where, '비가동인데 코드가 비었습니다 — 미분류로 셉니다'); code = UNKNOWN; }
+      code = keyOf(group, code);
     } else code = '';
     var start = st.min, end = et.min;
     if (end < start) { end += 1440; issue(out.issues, 'info', where, '종료가 시작보다 일러 다음 날로 봤습니다(' + fmtTime(st.min) + ' ~ ' + fmtTime(et.min) + ')'); }
     var minRec = num(o.minV);
     var r = {
-      kind: o.equip ? 'equip' : 'worker', subject: who, equip: o.equip || '', worker: o.worker || '', date: date,
+      kind: o.equip ? 'equip' : 'worker', subject: who, group: group, equip: o.equip || '', worker: o.worker || '', date: date,
       shift: o.shiftV == null ? '' : String(o.shiftV), cls: cls, code: code, item: String(o.item == null ? '' : o.item), note: String(o.note == null ? '' : o.note),
       start: start, end: end, minRec: minRec, src: where
     };
@@ -315,19 +365,20 @@
 
   // 입력 양식: 설비 | 작업자 | 날짜 | 근무 | 구분 | 코드 | 시작 | 종료 | 소요(분) | 내용 — 설비 · 날짜가 비면 윗줄을 잇는다
   function parseForm(aoa, ctx, S, out) {
-    var cols = null, lastEquip = '', lastWorker = '', lastDate = '';
+    var cols = null, lastEquip = '', lastWorker = '', lastDate = '', lastGroup = '';
     aoa.forEach(function (row, i) {
       row = row || [];
-      var hm = headerMap(row, ['equip', 'worker', 'date', 'shift', 'cls', 'code', 'item', 'start', 'end', 'min', 'note']);
+      var hm = headerMap(row, ['equip', 'group', 'worker', 'date', 'shift', 'cls', 'code', 'item', 'start', 'end', 'min', 'note']);
       if (hm.equip != null && hm.date != null && hm.start != null && hm.end != null) { cols = hm; return; }
       if (!cols || blank(row)) return;
       var st = cell(row, cols.start), en = cell(row, cols.end);
       if (st === '' && en === '' && cell(row, cols.code) === '' && cell(row, cols.cls) === '') return;
       var eq = String(cell(row, cols.equip)).trim(), wk = String(cell(row, cols.worker)).trim(), dt = cell(row, cols.date);
-      if (eq) lastEquip = eq; else if (!wk) eq = lastEquip;
+      var gv = cell(row, cols.group);
+      if (eq) { lastEquip = eq; lastGroup = gv; } else if (!wk) { eq = lastEquip; if (gv === '') gv = lastGroup; }
       if (wk) lastWorker = wk;
       if (dt !== '') lastDate = dt; else dt = lastDate;
-      makeRecord({ row: i + 1, equip: eq, worker: eq ? wk : (wk || lastWorker), dateV: dt, shiftV: cell(row, cols.shift), clsV: cell(row, cols.cls),
+      makeRecord({ row: i + 1, equip: eq, groupV: gv, worker: eq ? wk : (wk || lastWorker), dateV: dt, shiftV: cell(row, cols.shift), clsV: cell(row, cols.cls),
         codeV: cell(row, cols.code), startV: st, endV: en, minV: cell(row, cols.min), item: cell(row, cols.item), note: cell(row, cols.note) }, ctx, S, out);
     });
   }
@@ -370,7 +421,7 @@
       if (at(/^(일자|날짜)$/) != null && at(/^인정시간/) != null && at(/^비가동$/) != null) {
         cols = { date: at(/^(일자|날짜)$/), worker: at(COLS.worker), start: at(COLS.start), end: at(COLS.end), rec: at(/^인정시간/), run: at(/^가동$/), rest: at(/^휴게$/), down: at(/^비가동$/) };
         codeCols = {};
-        hs.forEach(function (h, j) { var c = normCode(h, S.codes); if (c && /^[A-Za-z]{1,3}$/.test(h)) codeCols[c] = j; });
+        hs.forEach(function (h, j) { if (/^[A-Za-z]{1,3}$/.test(h)) codeCols[h.toUpperCase()] = j; }); // 글자 뜻은 줄마다 작업자의 설비군으로
         return;
       }
       if (!cols || blank(row)) return;
@@ -378,14 +429,19 @@
       var date = parseDate(cell(row, cols.date), ctx.year), who = String(cell(row, cols.worker)).trim();
       if (!date || !who) { if (!/합계|소계|계/.test(hs.join(''))) issue(out.issues, 'warn', where, '일자 · 작업자명을 읽지 못해 뺐습니다'); return; }
       var rec = num(cell(row, cols.rec)), et = parseTime(cell(row, cols.end));
-      var codes = {}, any = false;
-      Object.keys(codeCols).forEach(function (c) { var v = num(cell(row, codeCols[c])); if (v) { codes[c] = v; any = true; } });
+      var codes = {}, any = false, grp = groupOf(who, S), valid = codesOf(grp, S).map(function (c) { return c.code; });
+      Object.keys(codeCols).forEach(function (c) {
+        var v = num(cell(row, codeCols[c])); if (!v) return;
+        var key = keyOf(grp, valid.indexOf(c) >= 0 ? c : UNKNOWN);
+        if (valid.indexOf(c) < 0) issue(out.issues, 'warn', where, c + '(분) 칸은 ' + GROUP_NAME[grp] + ' 사유 코드 표에 없습니다 — 미분류로 셉니다');
+        codes[key] = (codes[key] || 0) + v; any = true;
+      });
       var down = num(cell(row, cols.down));
       if (any && down != null) {
         var sum = Object.keys(codes).reduce(function (s, c) { return s + codes[c]; }, 0);
         if (Math.abs(sum - down) > 1) issue(out.issues, 'warn', where, '코드별 비가동 합 ' + sum + '분 ↔ 비가동 ' + down + '분이 다릅니다');
       }
-      out.days.push({ kind: 'worker', subject: who, date: date, plan: rec == null ? null : (rec <= 24 ? rec * 60 : rec), planLabel: '인정시간',
+      out.days.push({ kind: 'worker', subject: who, group: grp, date: date, plan: rec == null ? null : (rec <= 24 ? rec * 60 : rec), planLabel: '인정시간',
         shiftText: et.ok && et.min > S.dayEndMin + 30 ? '주간+야간' : '', run: num(cell(row, cols.run)), rest: num(cell(row, cols.rest)), down: down,
         codes: any ? codes : null, pairs: null, rateRec: null, src: where });
     });
@@ -403,11 +459,13 @@
         var note = String(g('note') == null ? '' : g('note')).trim(), shiftText = String(g('shift') == null ? '' : g('shift')).trim();
         if (plan == null && day != null) plan = day + (night || 0);
         if (!plan && !run && !down && !note && !shiftText) return; // 근무 없는 날
-        var ex = extractCodes(note, S.codes);
+        var bg = groupOf(block.name, S);
+        var ex = extractCodes(note, function (eq) { return codesOf(eq ? groupOf(eq, S) : bg, S); });
+        ex.pairs.forEach(function (p) { p.key = keyOf(p.equip ? groupOf(p.equip, S) : bg, p.code); });
         if (ex.unknown.length) issue(out.issues, 'warn', block.label + ' ' + d, '비가동 내역 「' + ex.unknown.join(' ') + '」 은 사유 코드 표에 없습니다');
         var rate = num(g('rate'));
         if (rate != null && rate > 1.5) rate = rate / 100;
-        out.days.push({ kind: 'equip', subject: block.name, date: d, plan: plan, planLabel: '계획 시간', shiftText: shiftText || (night ? '주간+야간' : ''),
+        out.days.push({ kind: 'equip', subject: block.name, group: bg, date: d, plan: plan, planLabel: '계획 시간', shiftText: shiftText || (night ? '주간+야간' : ''),
           run: run, rest: null, down: down, codes: null, pairs: ex.pairs, note: note, rateRec: rate, src: block.label + ' ' + d });
       });
       block = null;
@@ -535,15 +593,15 @@
     if (hasRun) {
       var iv = list.map(function (r) { return [r.start, r.end]; }).concat(sh.rests);
       gap = sh.end - sh.start - unionLen(iv, sh.start, sh.end);
-      if (gap > S.breakMin) issue(issues, 'warn', where, '기록 없는 시간이 ' + gap + '분입니다(휴식 ' + S.breakMin + '분을 넘음) — 빠진 줄이 없는지 확인해 주세요');
+      if (gap > S.breakMin) issue(issues, 'warn', where, '기록 없는 시간이 ' + gap + '분입니다(쉬는 시간 ' + S.breakMin + '분을 넘음) — 빠진 줄이 없는지 확인해 주세요');
     }
     if (run > sh.plan && sh.plan > 0) issue(issues, 'info', where, '가동 ' + run + '분이 계획 ' + sh.plan + '분보다 깁니다');
     return { kind: f.kind, subject: f.subject, date: f.date, shift: shift, plan: sh.plan, planSrc: 'shift', run: run, runSrc: runSrc, down: down, rest: rest,
-      restCut: restCut, codes: codes, counts: counts, est: false, gap: gap, overlaps: overlaps, src: 'records', n: list.length };
+      restCut: restCut, codes: codes, counts: counts, est: false, gap: gap, overlaps: overlaps, src: 'records', n: list.length, group: f.group || groupOf(f.subject, S) };
   }
   // 하루 합계 기록(일일 집계 · 설비 가동률) → 같은 모양
   function dayFromSummary(d, S, issues) {
-    var where = d.subject + ' · ' + d.date;
+    var where = d.subject + ' · ' + d.date, grp = d.group || groupOf(d.subject, S), unk = keyOf(grp, UNKNOWN);
     var shift = shiftOf(d.shiftText) || 'day', sh = shiftInfo(shift, S);
     var plan, planSrc;
     if (S.basis === 'recorded' && d.plan != null) { plan = d.plan; planSrc = 'recorded'; } else { plan = sh.plan; planSrc = 'shift'; }
@@ -556,9 +614,9 @@
       if (ps.length) {
         // 비가동 내역에는 분이 없다 — 묶음 수로 똑같이 나눈다(추정)
         var share = down / ps.length;
-        ps.forEach(function (p) { codes[p.code] = (codes[p.code] || 0) + share; counts[p.code] = (counts[p.code] || 0) + 1; });
+        ps.forEach(function (p) { var k = p.key || keyOf(grp, p.code); codes[k] = (codes[k] || 0) + share; counts[k] = (counts[k] || 0) + 1; });
         est = ps.length > 1 || false;
-      } else { codes[UNKNOWN] = down; counts[UNKNOWN] = 1; issue(issues, 'info', where, '비가동 ' + down + '분의 내역(코드)이 없어 미분류로 셉니다'); }
+      } else { codes[unk] = down; counts[unk] = 1; issue(issues, 'info', where, '비가동 ' + down + '분의 내역(코드)이 없어 미분류로 셉니다'); }
     }
     var run = d.run, runSrc = 'recorded';
     if (run == null) { run = Math.max(0, plan - down); runSrc = 'calc'; }
@@ -566,23 +624,41 @@
       issue(issues, 'info', where, '기록된 가동률 ' + round(d.rateRec * 100, 1) + '% ↔ 가동/계획 ' + round(run / plan * 100, 1) + '%');
     if (plan > 0 && run + down > plan + 1 && planSrc === 'recorded') issue(issues, 'info', where, '가동 + 비가동 ' + (run + down) + '분이 계획 ' + plan + '분보다 깁니다');
     return { kind: d.kind, subject: d.subject, date: d.date, shift: shift, plan: plan, planSrc: planSrc, run: run, runSrc: runSrc, down: down, rest: d.rest || 0,
-      restCut: 0, codes: codes, counts: counts, est: est, gap: 0, overlaps: 0, src: 'summary', n: 1 };
+      restCut: 0, codes: codes, counts: counts, est: est, gap: 0, overlaps: 0, src: 'summary', n: 1, group: grp };
   }
 
   /* ---------- 집계 ---------- */
   function natCmp(a, b) { return String(a).localeCompare(String(b), 'ko', { numeric: true }); }
-  function codeOrder(S) { var o = {}; S.codes.forEach(function (c, i) { o[c.code] = i; }); o[UNKNOWN] = 999; return o; }
-  function pareto(codes, S, counts) {
-    var ord = codeOrder(S);
-    var keys = Object.keys(codes).filter(function (k) { return codes[k] > 0; });
-    var total = keys.reduce(function (s, k) { return s + codes[k]; }, 0);
-    if (!total) return [];
-    keys.sort(function (a, b) { return codes[b] - codes[a] || (ord[a] == null ? 500 : ord[a]) - (ord[b] == null ? 500 : ord[b]); });
-    var cum = 0;
-    return keys.map(function (k, i) {
-      cum += codes[k];
-      return { code: k, label: codeLabel(k, S), min: codes[k], count: counts ? counts[k] || 0 : 0, pct: codes[k] / total, cum: i === keys.length - 1 ? 1 : cum / total };
+  // 키 순서: 가공 A~G → 가공 미분류 → 용접 A~H → 용접 미분류
+  function keyOrder(S) {
+    var o = {}, n = 0;
+    GROUP_IDS.forEach(function (g) { codesOf(g, S).forEach(function (c) { o[keyOf(g, c.code)] = n++; }); o[keyOf(g, UNKNOWN)] = 900 + n++; });
+    return o;
+  }
+  function ordOf(ord, k) { return ord[k] == null ? 500 : ord[k]; }
+  // 같은 이름(라벨)의 키를 하나로 묶는다 — 가공 B 장비고장 + 용접 C 장비고장. 無/무 · 띄어쓰기는 같게 본다.
+  function mergeByLabel(keys, S) {
+    var ord = keyOrder(S), m = {}, out = [];
+    keys.slice().sort(function (a, b) { return ordOf(ord, a) - ordOf(ord, b); }).forEach(function (k) {
+      var lab = keyLabel(k, S), id = hz(lab);
+      if (!m[id]) { m[id] = { id: id, label: lab, keys: [], first: ordOf(ord, k) }; out.push(m[id]); }
+      m[id].keys.push(k);
     });
+    out.forEach(function (x) { x.from = x.keys.map(keyName).join(' · '); });
+    return out;
+  }
+  // 파레토: 키(군:코드)로 모은 분을 이름으로 합쳐 큰 순으로. code 칸에는 어느 군 코드에서 왔는지(가공 B · 용접 C).
+  function pareto(codes, S, counts) {
+    var keys = Object.keys(codes).filter(function (k) { return codes[k] > 0; });
+    var items = mergeByLabel(keys, S).map(function (x) {
+      return { code: x.from, label: x.label, keys: x.keys, first: x.first,
+        min: x.keys.reduce(function (a, k) { return a + codes[k]; }, 0), count: x.keys.reduce(function (a, k) { return a + (counts ? counts[k] || 0 : 0); }, 0) };
+    });
+    var total = items.reduce(function (a, x) { return a + x.min; }, 0);
+    if (!total) return [];
+    items.sort(function (a, b) { return b.min - a.min || a.first - b.first; });
+    var cum = 0;
+    return items.map(function (x, i) { cum += x.min; x.pct = x.min / total; x.cum = i === items.length - 1 ? 1 : cum / total; delete x.first; return x; });
   }
   function addTo(acc, d) {
     acc.plan += d.plan; acc.run += d.run; acc.down += d.down; acc.rest += d.rest; acc.days++;
@@ -608,18 +684,23 @@
     days.forEach(function (d) { dates[d.date] = 1; subs[d.subject] = 1; });
     tot.dates = Object.keys(dates).length; tot.subjects = Object.keys(subs).length;
     tot.restCut = days.reduce(function (s, d) { return s + (d.restCut || 0); }, 0);
-    var bySubject = groupBy(days, function (d) { return d.subject; }, S, function (k) { return { subject: k }; }).sort(function (a, b) { return natCmp(a.subject, b.subject); });
+    var bySubject = groupBy(days, function (d) { return d.subject; }, S, function (k, d) { return { subject: k, group: d.group }; }).sort(function (a, b) { return natCmp(a.subject, b.subject); });
     var byDate = groupBy(days, function (d) { return d.date; }, S, function (k) { return { date: k }; });
     var byMonth = groupBy(days, function (d) { return d.date.slice(0, 7); }, S, function (k) { return { month: k }; });
-    var cols = codeColumns(tot.codes, S);
-    var matrix = bySubject.map(function (s) { return { subject: s.subject, cells: cols.map(function (c) { return s.codes[c] || 0; }), total: s.down }; });
+    var cols = codeColumns(tot.codes, days, S);
+    var matrix = bySubject.map(function (s) { return { subject: s.subject, group: s.group, cells: cols.map(function (c) { return c.keys.reduce(function (a, k) { return a + (s.codes[k] || 0); }, 0); }), total: s.down }; });
+    var keyCols = Object.keys(tot.codes).filter(function (k) { return tot.codes[k] > 0; });
+    var ko = keyOrder(S); keyCols.sort(function (a, b) { return ordOf(ko, a) - ordOf(ko, b); });
     var from = days.length ? days[0].date : '', to = days.length ? days[days.length - 1].date : '';
-    return { totals: tot, bySubject: bySubject, byDate: byDate, byMonth: byMonth, pareto: tot.pareto, codeCols: cols, matrix: matrix, days: days, period: { from: from, to: to } };
+    return { totals: tot, bySubject: bySubject, byDate: byDate, byMonth: byMonth, pareto: tot.pareto, codeCols: cols, keyCols: keyCols, matrix: matrix, days: days, period: { from: from, to: to } };
   }
-  function codeColumns(codes, S) {
-    var cols = S.codes.map(function (c) { return c.code; });
-    Object.keys(codes).forEach(function (c) { if (cols.indexOf(c) < 0 && codes[c] > 0) cols.push(c); });
-    return cols;
+  // 설비×사유 표의 열: 자료에 있는 설비군의 코드표를 이름으로 합친 것(+ 미분류). 열마다 keys 로 원래 군:코드를 안다.
+  function codeColumns(codes, days, S) {
+    var gs = {}; days.forEach(function (d) { gs[d.group || 'mach'] = 1; });
+    var keys = [];
+    GROUP_IDS.forEach(function (g) { if (gs[g]) codesOf(g, S).forEach(function (c) { keys.push(keyOf(g, c.code)); }); });
+    Object.keys(codes).forEach(function (k) { if (keys.indexOf(k) < 0 && codes[k] > 0) keys.push(k); });
+    return mergeByLabel(keys, S);
   }
   function summarizeRepairs(reps) {
     var m = {}, order = [];
@@ -674,7 +755,13 @@
   function won(v) { return Math.round(v || 0).toLocaleString('ko-KR'); }
   function md(iso) { return iso ? iso.slice(5).replace('-', '.') : ''; }
   var KIND_WORD = { equip: { unit: '설비', count: '대' }, worker: { unit: '작업자', count: '명' } };
-  function codeName(p) { return p.code === UNKNOWN ? '미분류' : p.code + '(' + p.label + ')'; }
+  // 파레토 항목 이름: 「장비고장(가공 B · 용접 C)」 — 이름으로 합치되 어느 군 코드에서 왔는지 남긴다
+  function codeName(p) { return p.label + '(' + p.code + ')'; }
+  // 계획 시간 식(기획자 기준): 8to5 = 540 − 점심 60 − 쉬는 시간 20 = 460분
+  function planFormula(S) {
+    var d = shiftInfo('day', S);
+    return fmtTime(d.start) + '~' + fmtTime(d.end) + ' 근무 ' + (d.end - d.start) + '분 − 점심 등 휴게 ' + d.restMin + '분 − 쉬는 시간 ' + S.breakMin + '분 = ' + d.plan + '분';
+  }
   // 규칙으로 만드는 요약 문장 — AI 없이도 보고서가 선다
   function summaryLines(res, kind) {
     var A = res.kinds[kind]; if (!A) return [];
@@ -708,7 +795,7 @@
     if (A.totals.est) L.push('한 칸에 사유가 여럿인 날은 비가동 시간을 사유 수로 똑같이 나눴습니다(추정).');
     return L;
   }
-  function basisText(S) { return S.basis === 'recorded' ? '기록된 계획 시간(없으면 근무 형태 기준)' : '근무 형태 기준(인정시간 − 휴식 ' + S.breakMin + '분)'; }
+  function basisText(S) { return S.basis === 'recorded' ? '기록된 계획 시간(없으면 근무 형태 기준)' : '근무 형태 기준(인정시간 − 쉬는 시간 ' + S.breakMin + '분)'; }
 
   /* ---------- 보고서(인쇄용 HTML) ---------- */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -745,12 +832,12 @@
           '</td><td class="n' + (s.util != null && s.util * 100 < S.target ? ' lo' : '') + '">' + pct(s.util) + '</td><td>' + (s.top ? esc(codeName(s.top)) : '-') + '</td></tr>';
       }).join('') + '</table>');
     h.push('<h2>4. 비가동 사유 파레토</h2>' + (ch.pareto ? '<div class="fig">' + ch.pareto + '</div>' : '') +
-      '<table><tr><th>순위</th><th>코드</th><th>사유</th><th>건수</th><th>시간(h)</th><th>비율</th><th>누적</th></tr>' +
-      A.pareto.map(function (p, i) { return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(p.code) + '</td><td>' + esc(p.label) + '</td><td class="n">' + p.count + '</td><td class="n">' + fmtH(p.min) + '</td><td class="n">' + pct(p.pct) + '</td><td class="n">' + pct(p.cum) + '</td></tr>'; }).join('') +
+      '<table><tr><th>순위</th><th>사유</th><th>코드(설비군)</th><th>건수</th><th>시간(h)</th><th>비율</th><th>누적</th></tr>' +
+      A.pareto.map(function (p, i) { return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(p.label) + '</td><td>' + esc(p.code) + '</td><td class="n">' + p.count + '</td><td class="n">' + fmtH(p.min) + '</td><td class="n">' + pct(p.pct) + '</td><td class="n">' + pct(p.cum) + '</td></tr>'; }).join('') +
       (A.pareto.length ? '' : '<tr><td colspan="7">비가동 기록이 없습니다.</td></tr>') + '</table>');
     h.push('<h2>5. 일별 추이</h2>' + (ch.trend ? '<div class="fig">' + ch.trend + '</div>' : '') +
       (A.byMonth.length > 1 ? '<table><tr><th>월</th><th>계획(h)</th><th>가동(h)</th><th>비가동(h)</th><th>가동률</th></tr>' + A.byMonth.map(function (m) { return '<tr><td>' + m.month + '</td><td class="n">' + fmtH(m.plan) + '</td><td class="n">' + fmtH(m.run) + '</td><td class="n">' + fmtH(m.down) + '</td><td class="n">' + pct(m.util) + '</td></tr>'; }).join('') + '</table>' : ''));
-    h.push('<h2>6. ' + W.unit + ' × 사유 비가동(h)</h2><table><tr><th>' + W.unit + '</th>' + A.codeCols.map(function (c) { return '<th>' + esc(c) + ' ' + esc(codeLabel(c, S)) + '</th>'; }).join('') + '<th>합계</th></tr>' +
+    h.push('<h2>6. ' + W.unit + ' × 사유 비가동(h)</h2><table><tr><th>' + W.unit + '</th>' + A.codeCols.map(function (c) { return '<th>' + esc(c.label) + '<br><small>' + esc(c.from) + '</small></th>'; }).join('') + '<th>합계</th></tr>' +
       A.matrix.map(function (r) { return '<tr><td>' + esc(r.subject) + '</td>' + r.cells.map(function (v) { return '<td class="n">' + (v ? fmtH(v) : '') + '</td>'; }).join('') + '<td class="n"><b>' + fmtH(r.total) + '</b></td></tr>'; }).join('') + '</table>');
     var n = 7;
     if (kind === 'equip' && res.repairs.n) {
@@ -761,7 +848,8 @@
     }
     var warns = res.issues.filter(function (x) { return x.level === 'warn'; });
     if (warns.length) h.push('<h2>' + (n++) + '. 확인할 것(' + warns.length + '건)</h2><ul>' + warns.slice(0, 30).map(function (x) { return '<li>' + esc(x.where) + ' — ' + esc(x.text) + '</li>'; }).join('') + (warns.length > 30 ? '<li>외 ' + (warns.length - 30) + '건은 엑셀 「확인할것」 시트에 있습니다.</li>' : '') + '</ul>');
-    h.push('<div class="foot">가동률 = 가동 시간 ÷ 계획 시간(계획 0 이면 계산하지 않음). 인정시간 = 근무 시작~종료 − 휴게(' + esc(S.rests) + '), 계획 = 인정시간 − 오전·오후 휴식 ' + S.breakMin + '분.' +
+    h.push('<div class="foot">가동률 = 가동 시간 ÷ 계획 시간(계획 0 이면 계산하지 않음). 인정시간 = 근무 시작~종료 − 휴게(' + esc(S.rests) + '), 계획 = 인정시간 − 오전·오후 쉬는 시간 ' + S.breakMin + '분(' + esc(planFormula(S)) + '). 사유 코드는 설비군마다 다릅니다 — 가공설비 ' + S.codes.map(function (c) { return c.code + ' ' + c.label; }).join(' · ') +
+      ' / 용접설비 ' + S.weldCodes.map(function (c) { return c.code + ' ' + c.label; }).join(' · ') + '. 같은 이름의 사유는 합쳐 보이고 괄호에 어느 군 코드인지 적었습니다.' +
       (T.runCalc ? ' 가동을 적지 않은 ' + T.runCalc + '일은 가동 = 계획 − 비가동으로 계산했습니다.' : '') + (T.planShift && S.basis === 'recorded' ? ' 계획 시간이 기록되지 않은 ' + T.planShift + '일은 근무 형태 기준으로 계산했습니다.' : '') +
       (opts.sample ? ' 예제 데이터는 실제 사내 데이터가 아닙니다.' : '') + ' 이 보고서는 규칙으로 자동 작성했으니 제출 전 내용을 확인해 주세요.</div></body></html>');
     return h.join('');
@@ -788,24 +876,25 @@
       out[W.unit + '별'] = [[W.unit, '일수', '계획(h)', '가동(h)', '비가동(h)', '가동률(%)', '주 사유', '주 사유(h)']].concat(A.bySubject.map(function (s) {
         return [s.subject, s.days, h1(s.plan), h1(s.run), h1(s.down), p1(s.util), s.top ? codeName(s.top) : '', s.top ? h1(s.top.min) : ''];
       }));
-      out['사유별' + tag] = [['순위', '코드', '사유', '건수', '비가동(h)', '비율(%)', '누적(%)']].concat(A.pareto.map(function (p, i) { return [i + 1, p.code, p.label, p.count, h1(p.min), p1(p.pct), p1(p.cum)]; }));
+      out['사유별' + tag] = [['순위', '사유', '코드(설비군)', '건수', '비가동(h)', '비율(%)', '누적(%)']].concat(A.pareto.map(function (p, i) { return [i + 1, p.label, p.code, p.count, h1(p.min), p1(p.pct), p1(p.cum)]; }));
       out['일별' + tag] = [['날짜', '요일', '계획(h)', '가동(h)', '비가동(h)', '가동률(%)']].concat(A.byDate.map(function (d) { return [d.date, weekday(d.date), h1(d.plan), h1(d.run), h1(d.down), p1(d.util)]; }));
       out['월별' + tag] = [['월', '계획(h)', '가동(h)', '비가동(h)', '가동률(%)']].concat(A.byMonth.map(function (m) { return [m.month, h1(m.plan), h1(m.run), h1(m.down), p1(m.util)]; }));
-      out[W.unit + 'x사유'] = [[W.unit].concat(A.codeCols.map(function (c) { return c + ' ' + codeLabel(c, S) + '(h)'; }), ['합계(h)'])].concat(A.matrix.map(function (r) { return [r.subject].concat(r.cells.map(h1), [h1(r.total)]); }));
-      out['일자별상세' + tag] = [['날짜', W.unit, '근무', '계획(분)', '계획 출처', '가동(분)', '가동 출처', '비가동(분)', '휴게(분)', '휴게 분리(분)', '기록 없는 시간(분)'].concat(A.codeCols.map(function (c) { return c + '(분)'; }), ['사유 추정'])]
+      out[W.unit + 'x사유'] = [[W.unit, '설비군'].concat(A.codeCols.map(function (c) { return c.label + ' [' + c.from + '](h)'; }), ['합계(h)'])].concat(A.matrix.map(function (r) { return [r.subject, GROUP_NAME[r.group] || ''].concat(r.cells.map(h1), [h1(r.total)]); }));
+      out['일자별상세' + tag] = [['날짜', W.unit, '근무', '계획(분)', '계획 출처', '가동(분)', '가동 출처', '비가동(분)', '휴게(분)', '휴게 분리(분)', '기록 없는 시간(분)', '설비군'].concat(A.keyCols.map(function (k) { return keyName(k) + ' ' + keyLabel(k, S) + '(분)'; }), ['사유 추정'])]
         .concat(A.days.map(function (d) {
-          return [d.date, d.subject, shiftName(d.shift), d.plan, d.planSrc === 'recorded' ? '기록' : '근무 형태', round(d.run, 1), d.runSrc === 'calc' ? '계산(계획−비가동)' : '기록', round(d.down, 1), d.rest, d.restCut, d.gap]
-            .concat(A.codeCols.map(function (c) { return d.codes[c] ? round(d.codes[c], 1) : ''; }), [d.est ? '추정' : '']);
+          return [d.date, d.subject, shiftName(d.shift), d.plan, d.planSrc === 'recorded' ? '기록' : '근무 형태', round(d.run, 1), d.runSrc === 'calc' ? '계산(계획−비가동)' : '기록', round(d.down, 1), d.rest, d.restCut, d.gap, GROUP_NAME[d.group] || '']
+            .concat(A.keyCols.map(function (k) { return d.codes[k] ? round(d.codes[k], 1) : ''; }), [d.est ? '추정' : '']);
         }));
     });
     if (res.kinds.equip) res.kinds.equip.byMonth.forEach(function (m) { out['가동률양식_' + m.month] = toUtilSheet(res.kinds.equip, m.month, S); });
     out['확인할것'] = [['수준', '어디', '내용']].concat(res.issues.map(function (x) { return [x.level === 'warn' ? '확인' : '참고', x.where, x.text]; }));
     if (res.repairs.n) out['수리이력'] = [['시작일자', '완료일자', '설비', '고장부위', '비가동 구간', '비가동(h, 구간 계산)', '비가동 총시간(h, 기록)', '수리 소요(h)', '현상/원인', '조치내용', '거래처', '비용(원)', '진행현황']]
       .concat(res.repairs.list.map(function (r) { return [r.startDate, r.endDate, r.equip, r.part, r.range, r.rangeHr == null ? '' : round(r.rangeHr, 2), r.totalHr == null ? '' : r.totalHr, r.repairHr == null ? '' : r.repairHr, r.cause, r.action, r.vendor, r.cost == null ? '' : r.cost, r.status]; }));
-    out['기준'] = [['항목', '값'], ['근무 시작', S.start], ['주간 종료', S.dayEnd], ['주간+야간 종료', S.nightEnd], ['휴게 구간', S.rests], ['오전·오후 휴식 제외(분)', S.breakMin],
+    out['기준'] = [['항목', '값'], ['근무 시작', S.start], ['주간 종료', S.dayEnd], ['주간+야간 종료', S.nightEnd], ['휴게 구간', S.rests], ['오전·오후 쉬는 시간 제외(분)', S.breakMin], ['8to5 계획 시간 식', planFormula(S)],
       ['주간 인정시간(분)', shiftInfo('day', S).recognized], ['주간 계획(분)', shiftInfo('day', S).plan], ['주간+야간 인정시간(분)', shiftInfo('night', S).recognized], ['주간+야간 계획(분)', shiftInfo('night', S).plan],
       ['계획 시간 기준', basisText(S)], ['휴게 분리', S.separateRest ? '예' : '아니오'], ['목표 가동률(%)', S.target], []]
-      .concat([['코드', '이름', '설명']], S.codes.map(function (c) { return [c.code, c.label, c.desc]; }));
+      .concat([['설비군', '코드', '이름', '설명']], S.codes.map(function (c) { return ['가공설비', c.code, c.label, c.desc]; }), S.weldCodes.map(function (c) { return ['용접설비', c.code, c.label, c.desc]; }),
+        [[], ['설비군을 직접 고친 설비 · 작업자', '설비군']], Object.keys(S.equipGroups).map(function (k) { return [k, GROUP_NAME[S.equipGroups[k]]]; }));
     return out;
   }
   // 회사 「설비 가동률」 시트와 같은 모양으로 한 달을 내보낸다(다시 올리면 같은 값으로 읽힌다)
@@ -826,27 +915,30 @@
       rows.push(['가동 시간'].concat(g(function (x) { return round(x.run, 1); }), [round(sr, 1)]));
       rows.push(['비가동 시간'].concat(g(function (x) { return round(x.down, 1); }), [round(sp - sr, 1)]));
       rows.push(['가동률'].concat(g(function (x) { return x.plan > 0 ? round(x.run / x.plan, 4) : ''; }), [sp > 0 ? round(sr / sp, 4) : '']));
-      rows.push(['비가동 내역'].concat(g(function (x) { var cs = Object.keys(x.codes).filter(function (c) { return x.codes[c] > 0 && c !== UNKNOWN; }); return cs.length ? s.subject + ': ' + cs.join(' ') : ''; })));
+      rows.push(['비가동 내역'].concat(g(function (x) { var cs = Object.keys(x.codes).filter(function (k) { return x.codes[k] > 0 && splitKey(k).code !== UNKNOWN; }).map(function (k) { return splitKey(k).code; }); return cs.length ? s.subject + ': ' + cs.join(' ') : ''; })));
       rows.push([]);
     });
     return rows;
   }
 
   /* ---------- 입력 양식 ---------- */
-  var FORM_HEAD = ['설비', '작업자', '날짜', '근무', '구분', '코드', '시작', '종료', '소요(분)', '내용'];
+  var FORM_HEAD = ['설비', '설비군', '작업자', '날짜', '근무', '구분', '코드', '시작', '종료', '소요(분)', '내용'];
   function legendRows(S) {
     S = S && S.restList ? S : normSettings(S);
-    return [['사유 코드', '이름', '설명']].concat(S.codes.map(function (c) { return [c.code, c.label, c.desc]; }), [[],
+    return [['설비군', '사유 코드', '이름', '설명']].concat(S.codes.map(function (c) { return ['가공설비', c.code, c.label, c.desc]; }),
+      S.weldCodes.map(function (c) { return ['용접설비', c.code, c.label, c.desc]; }), [[],
       ['칸', '쓰는 법'],
       ['설비', '설비 이름(예: NC-01). 위 줄과 같으면 비워도 됩니다.'],
+      ['설비군', '선택. 가공 또는 용접. 비우면 설비 이름으로 판단합니다(로봇 · 용접 · ABB · KOBE · 야스카와 등 → 용접, 그 밖 → 가공).'],
       ['작업자', '선택. 설비를 비우고 작업자만 적으면 작업자별로 집계합니다.'],
       ['날짜', '2026-10-01 처럼. 위 줄과 같으면 비워도 됩니다.'],
       ['근무', '주간 또는 주간+야간. 비우면 마지막 종료 시각으로 판단합니다.'],
       ['구분', '가동 · 비가동 · 휴게. 비우면 코드가 있으면 비가동, 없으면 가동으로 봅니다.'],
-      ['코드', '비가동일 때 위 사유 코드(A~G)를 적습니다.'],
+      ['코드', '비가동일 때 그 설비군의 사유 코드를 적습니다(가공 A~G · 용접 A~H — 같은 글자라도 뜻이 다릅니다).'],
       ['시작 · 종료', '08:00 처럼 24시간제. 엑셀 시간 서식도 됩니다.'],
       ['소요(분)', '선택. 적으면 시작~종료로 계산한 값과 대조합니다.'],
       ['가동 줄', '비가동만 적어도 됩니다. 그러면 가동 = 계획 − 비가동으로 계산합니다.'],
+      [], ['가동률 기준', '가동 시간 ÷ 계획 시간. ' + planFormula(S) + '(점심 60분 · 쉬는 시간 오전 · 오후 각 10분 제외)'],
       [], ['근무 형태', '시작', '종료', '휴게', '인정시간(분)', '계획(분)'],
       ['주간', S.start, S.dayEnd, shiftInfo('day', S).restMin, shiftInfo('day', S).recognized, shiftInfo('day', S).plan],
       ['주간+야간', S.start, S.nightEnd, shiftInfo('night', S).restMin, shiftInfo('night', S).recognized, shiftInfo('night', S).plan]]);
@@ -859,8 +951,9 @@
     { name: 'NC-01', night: 0.3, ev: [['A', 0.45, 30, 90], ['C', 0.25, 20, 40], ['E', 0.06, 60, 120], ['G', 0.05, 15, 30]] },
     { name: 'NC-02', night: 0.3, ev: [['A', 0.7, 40, 120], ['C', 0.25, 20, 40], ['E', 0.08, 60, 120], ['G', 0.04, 15, 30]] },
     { name: 'MCT-H', night: 0.35, ev: [['A', 0.4, 30, 90], ['C', 0.3, 20, 45], ['G', 0.06, 15, 40]] },
-    { name: '용접로봇-01', night: 0.2, ev: [['C', 0.75, 25, 55], ['A', 0.35, 30, 90], ['E', 0.05, 60, 90]] },
-    { name: '용접로봇-02', night: 0.2, ev: [['C', 0.55, 20, 45], ['A', 0.25, 30, 80], ['E', 0.1, 60, 120]] },
+    // 용접로봇은 용접설비 코드표(A 제관품대기 · B 제관품無 · C 장비고장 · D 티칭수정 · E 계획정지 · F 공정결원 · G 청소 · H 기타)
+    { name: '용접로봇-01', night: 0.2, ev: [['D', 0.55, 20, 50], ['A', 0.35, 30, 80], ['B', 0.15, 30, 90], ['F', 0.05, 60, 90]] },
+    { name: '용접로봇-02', night: 0.2, ev: [['D', 0.4, 20, 45], ['A', 0.3, 30, 80], ['B', 0.12, 30, 90], ['F', 0.1, 60, 120], ['H', 0.04, 15, 30]] },
     { name: '2공장-NC', night: 0.15, ev: [['A', 0.3, 30, 70], ['E', 0.15, 60, 150], ['G', 0.08, 15, 40]] }
   ];
   var SAMPLE_REPAIRS = [
@@ -901,10 +994,13 @@
     return segs;
   }
   var NOTE = { A: '제관품 입고 대기', B: '설비 고장', C: '지그 교체', D: '예방보전', E: '작업자 결원', F: '마감 청소', G: '자재 확인' };
-  function pickEvents(rnd, prof, extra) {
-    var evs = (extra || []).slice();
-    prof.forEach(function (p) { if (rnd() < p[1]) evs.push({ code: p[0], dur: Math.round((p[2] + rnd() * (p[3] - p[2])) / 5) * 5, note: NOTE[p[0]] }); });
-    if (rnd() < 0.4) evs.push({ code: 'F', dur: 10 + Math.round(rnd()) * 5, end: true, note: NOTE.F });
+  var NOTE_W = { A: '제관품 대기', B: '제관품 없음', C: '로봇 고장', D: '티칭 수정', E: '예방보전', F: '작업자 결원', G: '마감 청소', H: '자재 확인' };
+  // 설비군마다 같은 사유의 글자가 다르다: 고장 · 계획정지 · 청소
+  var SAMPLE_CODE = { mach: { fault: 'B', pm: 'D', clean: 'F', note: NOTE }, weld: { fault: 'C', pm: 'E', clean: 'G', note: NOTE_W } };
+  function pickEvents(rnd, prof, extra, g) {
+    var C = SAMPLE_CODE[g || 'mach'], evs = (extra || []).slice();
+    prof.forEach(function (p) { if (rnd() < p[1]) evs.push({ code: p[0], dur: Math.round((p[2] + rnd() * (p[3] - p[2])) / 5) * 5, note: C.note[p[0]] }); });
+    if (rnd() < 0.4) evs.push({ code: C.clean, dur: 10 + Math.round(rnd()) * 5, end: true, note: C.note[C.clean] });
     return evs;
   }
   function sample() {
@@ -913,24 +1009,27 @@
     // 1) 설비 6대 · 10월 근무일 — 입력 양식 모양
     var form = [FORM_HEAD.slice()];
     SAMPLE_EQUIP.forEach(function (eq) {
+      var grp = autoGroup(eq.name), C = SAMPLE_CODE[grp];
       days.forEach(function (d) {
         var night = rnd() < eq.night;
-        var fixed = SAMPLE_REPAIRS.filter(function (r) { return r.equip === eq.name && r.date === d; }).map(function (r) { return { code: 'B', s: parseTime(r.s).min, e: parseTime(r.e).min, note: r.cause }; });
-        var extra = PM_DAY[eq.name] === d ? [{ code: 'D', dur: 120, note: NOTE.D }] : [];
-        var segs = dayTimeline(rnd, night, pickEvents(rnd, eq.ev, extra), fixed);
+        var fixed = SAMPLE_REPAIRS.filter(function (r) { return r.equip === eq.name && r.date === d; }).map(function (r) { return { code: C.fault, s: parseTime(r.s).min, e: parseTime(r.e).min, note: r.cause }; });
+        var extra = PM_DAY[eq.name] === d ? [{ code: C.pm, dur: 120, note: C.note[C.pm] }] : [];
+        var segs = dayTimeline(rnd, night, pickEvents(rnd, eq.ev, extra, grp), fixed);
         segs.forEach(function (g, i) {
-          form.push([i === 0 ? eq.name : '', '', i === 0 ? d : '', i === 0 ? (night ? '주간+야간' : '주간') : '', g.cls === 'run' ? '가동' : '비가동', g.code || '',
-            fmtTime(g.s), fmtTime(g.e), g.cls === 'down' ? g.e - g.s : '', g.cls === 'run' ? '정상 가동' : g.note || NOTE[g.code]]);
+          // 설비군 칸은 비워 둔다 — 설비 이름으로 판정되는 것을 보여 주기 위해
+          form.push([i === 0 ? eq.name : '', '', '', i === 0 ? d : '', i === 0 ? (night ? '주간+야간' : '주간') : '', g.cls === 'run' ? '가동' : '비가동', g.code || '',
+            fmtTime(g.s), fmtTime(g.e), g.cls === 'down' ? g.e - g.s : '', g.cls === 'run' ? '정상 가동' : g.note || C.note[g.code]]);
         });
       });
     });
     // 일부러 넣은 기록 실수 4건 — 「확인할 것」 이 잡는지 보여 주기 위해
-    function rowsOf(name, date) { var out = [], cur = '', curD = ''; form.forEach(function (r, i) { if (i === 0) return; if (r[0]) cur = r[0]; if (r[2]) curD = r[2]; if (cur === name && curD === date) out.push(i); }); return out; }
-    var ix = rowsOf('NC-02', '2026-10-15'); form.splice(ix[ix.length - 1] + 1, 0, ['', '', '', '', '비가동', 'G', '09:00', '09:20', 20, '중복 기록 의심']);
-    ix = rowsOf('MCT-H', '2026-10-21'); var gapRow = ix.filter(function (i) { return form[i][4] === '가동' && parseTime(form[i][6]).min >= 780; })[0];
+    // 칸 번호: 0 설비 · 1 설비군 · 2 작업자 · 3 날짜 · 4 근무 · 5 구분 · 6 코드 · 7 시작 · 8 종료 · 9 소요 · 10 내용
+    function rowsOf(name, date) { var out = [], cur = '', curD = ''; form.forEach(function (r, i) { if (i === 0) return; if (r[0]) cur = r[0]; if (r[3]) curD = r[3]; if (cur === name && curD === date) out.push(i); }); return out; }
+    var ix = rowsOf('NC-02', '2026-10-15'); form.splice(ix[ix.length - 1] + 1, 0, ['', '', '', '', '', '비가동', 'G', '09:00', '09:20', 20, '중복 기록 의심']);
+    ix = rowsOf('MCT-H', '2026-10-21'); var gapRow = ix.filter(function (i) { return form[i][5] === '가동' && parseTime(form[i][7]).min >= 780; })[0];
     if (gapRow != null) form.splice(gapRow, 1);
-    ix = rowsOf('용접로봇-01', '2026-10-08'); var dr = ix.filter(function (i) { return form[i][4] === '비가동'; })[0]; if (dr != null) form[dr][8] = form[dr][8] + 10;
-    ix = rowsOf('2공장-NC', '2026-10-22'); var dr2 = ix.filter(function (i) { return form[i][4] === '비가동'; })[0]; if (dr2 != null) form[dr2][5] = '';
+    ix = rowsOf('용접로봇-01', '2026-10-08'); var dr = ix.filter(function (i) { return form[i][5] === '비가동'; })[0]; if (dr != null) form[dr][9] = form[dr][9] + 10;
+    ix = rowsOf('2공장-NC', '2026-10-22'); var dr2 = ix.filter(function (i) { return form[i][5] === '비가동'; })[0]; if (dr2 != null) form[dr2][6] = '';
     // 2) 작업자 6명 · 작업일보 5일 — 작업자마다 시트, 날짜 블록, 시간은 엑셀 시간값
     var diaryDays = ['2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29', '2026-10-30'];
     var ITEMS = ['프레임 가공', '암 용접', '버킷 용접', '후처리 용접', '보스 가공', '브래킷 제관'];
@@ -1001,7 +1100,8 @@
   }
 
   return {
-    DEFAULTS: DEFAULTS, DEFAULT_CODES: DEFAULT_CODES, TYPES: TYPES, FORM_HEAD: FORM_HEAD, UNKNOWN: UNKNOWN, AI: AI,
+    DEFAULTS: DEFAULTS, DEFAULT_CODES: DEFAULT_CODES, DEFAULT_WELD_CODES: DEFAULT_WELD_CODES, GROUP_NAME: GROUP_NAME, GROUP_IDS: GROUP_IDS,
+    autoGroup: autoGroup, groupOf: groupOf, keyOf: keyOf, keyLabel: keyLabel, keyName: keyName, planFormula: planFormula, codeName: codeName, TYPES: TYPES, FORM_HEAD: FORM_HEAD, UNKNOWN: UNKNOWN, AI: AI,
     normSettings: normSettings, parseRests: parseRests, shiftInfo: shiftInfo, shiftOf: shiftOf, shiftName: shiftName, codeLabel: codeLabel,
     parseTime: parseTime, parseDate: parseDate, parseRange: parseRange, fmtTime: fmtTime, serialToISO: serialToISO, isoToSerial: isoToSerial, weekday: weekday,
     normCode: normCode, normClass: normClass, extractCodes: extractCodes, overlapMin: overlapMin, unionLen: unionLen,

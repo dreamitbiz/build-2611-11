@@ -68,18 +68,27 @@
 
 <section id="s-set" class="card">
   <details id="set-box">
-    <summary><h2>2. 기준 설정 <small class="sub">사유 코드 · 근무 형태 · 계획 시간 기준 — 이 브라우저에 저장됩니다</small></h2></summary>
+    <summary><h2>2. 기준 설정 <small class="sub">설비군별 사유 코드 · 근무 형태 · 계획 시간 기준 — 이 브라우저에 저장됩니다</small></h2></summary>
     <div class="setgrid">
       <div>
-        <h3>비가동 사유 코드</h3>
+        <h3>비가동 사유 코드 <small class="sub">설비군마다 다릅니다 — 같은 글자라도 뜻이 다릅니다</small></h3>
+        <h4 class="gh">가공설비 (A~G)</h4>
         <div class="tablewrap"><table id="codes">
           <thead><tr><th>코드</th><th>이름</th><th>설명</th><th></th></tr></thead>
           <tbody></tbody>
         </table></div>
+        <div class="btnrow tight"><button class="btn sm" id="btn-addcode">가공 코드 추가</button></div>
+        <h4 class="gh">용접설비 (A~H)</h4>
+        <div class="tablewrap"><table id="codes-weld">
+          <thead><tr><th>코드</th><th>이름</th><th>설명</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
         <div class="btnrow tight">
-          <button class="btn sm" id="btn-addcode">코드 추가</button>
-          <button class="btn sm" id="btn-defcode">기본값(A~G)으로</button>
+          <button class="btn sm" id="btn-addcode-weld">용접 코드 추가</button>
+          <button class="btn sm" id="btn-defcode">코드표 기본값으로</button>
         </div>
+        <h3>설비군 <small class="sub">이름에 로봇 · ROB · 용접 · ABB · KOBE · 야스카와 등이 있으면 용접설비, 그 밖은 가공설비</small></h3>
+        <div id="group-tbl"></div>
       </div>
       <div>
         <h3>근무 형태</h3>
@@ -87,7 +96,7 @@
           <label>근무 시작 <input type="text" id="set-start" inputmode="numeric"></label>
           <label>주간 종료 <input type="text" id="set-dayEnd" inputmode="numeric"></label>
           <label>주간+야간 종료 <input type="text" id="set-nightEnd" inputmode="numeric"></label>
-          <label>오전 · 오후 휴식(분) <input type="number" id="set-breakMin" min="0" step="5"></label>
+          <label>쉬는 시간(오전 · 오후 합, 분) <input type="number" id="set-breakMin" min="0" step="5"></label>
           <label class="wide">휴게 구간(인정시간에서 뺌) <input type="text" id="set-rests"></label>
         </div>
         <div id="shift-info"></div>
