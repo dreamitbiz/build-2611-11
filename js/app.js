@@ -368,4 +368,17 @@
 
   fillSettings(saved);
   renderGroups();
+  // (v1.3) 스캔본 읽기 화면에서 보낸 입력 양식 줄 — index.html#scan 으로 오면 파일처럼 올려 바로 집계한다
+  (function loadScan() {
+    if (location.hash !== '#scan') return;
+    var j = null; try { j = JSON.parse(localStorage.getItem('build-2611-11.scan') || 'null'); } catch (e) { j = null; }
+    if (!j || !j.aoa) return;
+    var det = D.detectSheet(j.aoa, '비가동일보');
+    if (state.sample) { state.files = []; state.sample = false; }
+    state.files.push({ name: j.name || '스캔본 읽은 값', sheets: [{ name: '비가동일보', aoa: j.aoa, det: det, type: det.type }] });
+    renderFiles(); compute();
+    status('<div class="' + (j.issues ? 'warn' : 'ok') + '">스캔본에서 읽은 ' + (j.aoa.length - 1) + '줄을 올렸습니다' + (j.issues ? ' — 스캔본 화면에서 「확인할 것」 ' + j.issues + '건이 남아 있었습니다. 집계에서 빠지거나 미분류로 센 줄이 있는지 「확인할 것」을 보세요.' : '.') + '</div>');
+    localStorage.removeItem('build-2611-11.scan');
+    history.replaceState(null, '', location.pathname);
+  })();
 })();

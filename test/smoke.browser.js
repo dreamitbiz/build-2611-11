@@ -7,12 +7,13 @@ try { chromium = require('playwright').chromium; }
 catch (e) { console.log('playwright 가 없어 화면 연기 테스트를 건너뜁니다.'); process.exit(0); }
 var XLSX = require('../lib/xlsx.full.min.js');
 var ROOT = path.join(__dirname, '..');
+var Scan_sample = require('../js/scanread.js').sampleReply();
 var MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 var srv = http.createServer(function (q, s) {
   var p = path.join(ROOT, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
   fs.readFile(p, function (e, b) { if (e) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'Content-Type': MIME[path.extname(p)] || 'application/octet-stream' }); s.end(b); });
 });
-var passed = 0, failed = 0;
+var passed = 0, failed = 0, v12;
 function ok(c, label, d) { if (c) passed++; else { failed++; console.log('  X ' + label + (d ? '  ' + d : '')); } }
 var count = function (pg, sel) { return pg.$$eval(sel, function (t) { return t.length; }); };
 srv.listen(0, async function () {
@@ -122,9 +123,60 @@ srv.listen(0, async function () {
     ok(over <= 0, '360px 에서 가로 넘침 없음', over);
     await pg.goto(base + 'guide.html');
     ok(/인정시간/.test(await pg.textContent('main')) && /기획자 설비 목록\(2026-11\)/.test(await pg.textContent('main')) && /CHASSIS/.test(await pg.textContent('main')), '사용법 페이지(기획자 설비 목록 포함)');
+
+    /* ===================== v1.3 스캔본 읽기 ===================== */
+    var v12 = passed + failed;
+    await pg.goto(base + 'scan.html');
+    ok(await pg.isHidden('#s-pages') && await pg.isDisabled('#btn-sc-run'), '처음엔 읽은 장이 없고 읽기 단추가 꺼져 있다');
+    await pg.click('#btn-sc-sample');
+    await pg.waitForSelector('.page', { timeout: 5000 });
+    ok(await pg.$$eval('.page', function (t) { return t.length; }) === 2, '예제 답 2장');
+    ok(/확인할 것이 없습니다/.test(await pg.textContent('.page[data-p="0"]')) && /읽지 못한 칸/.test(await pg.textContent('.page[data-p="1"]')), '1장 이상 없음 · 2장 못 읽은 칸 알림');
+    ok(/입력 양식 9줄/.test(await pg.textContent('#sc-preview')), '입력 양식 미리보기 9줄', await pg.textContent('#sc-preview'));
+    // 범례를 코드표에 없는 글자로 고치면 확인할 것
+    await pg.fill('.page[data-p="0"] input.code[data-k="code"]', 'Q'); await pg.dispatchEvent('.page[data-p="0"] input.code[data-k="code"]', 'change');
+    ok(/범례 코드가 없습니다/.test(await pg.textContent('.page[data-p="0"]')), '코드 칸을 지우면 확인할 것이 생긴다');
+    await pg.fill('.page[data-p="0"] input.code[data-k="code"]', 'B'); await pg.dispatchEvent('.page[data-p="0"] input.code[data-k="code"]', 'change');
+    ok(/확인할 것이 없습니다/.test(await pg.textContent('.page[data-p="0"]')), '다시 B 로 고치면 없어진다');
+    await pg.click('[data-dt-add="0"]');
+    ok(await pg.$$eval('.page[data-p="0"] table.dt tbody tr', function (t) { return t.length; }) >= 2, '비가동 줄 더하기');
+    await pg.click('.page[data-p="0"] [data-dt-del="1"]');
+    // 손으로 입력
+    await pg.click('#btn-sc-manual-w');
+    ok(await pg.$$eval('.page', function (t) { return t.length; }) === 3 && /용접 ROBOT 가동일보/.test(await pg.textContent('.page[data-p="2"] h3')), '손으로 입력(용접) 장 추가');
+    await pg.click('.page[data-p="2"] [data-del-page="2"]');
+    ok(await pg.$$eval('.page', function (t) { return t.length; }) === 2, '장 빼기');
+    // 가짜 OpenAI 응답으로 AI 읽기 흐름
+    await pg.route('https://api.openai.com/**', function (r) { r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: Scan_sample } }] }) }); });
+    await pg.setInputFiles('#sc-file', { name: 'scan1.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') });
+    await pg.waitForSelector('#sc-thumbs img', { timeout: 5000 });
+    ok(await pg.isDisabled('#btn-sc-run'), '키 · 확인 전에는 읽기 단추가 꺼져 있다');
+    await pg.fill('#sc-key', 'test-key'); await pg.check('#sc-agree');
+    ok(!(await pg.isDisabled('#btn-sc-run')), '키와 확인이 있으면 켜진다');
+    await pg.click('#btn-sc-run');
+    await pg.waitForFunction(function () { return /읽었습니다/.test(document.getElementById('sc-msg').textContent); }, null, { timeout: 5000 });
+    ok(await pg.$$eval('.page', function (t) { return t.length; }) === 4, 'AI 답(가짜)을 읽어 2장 더 생긴다');
+    ok(!!(await pg.$('.page[data-p="2"] .orig img')), '원본 사진이 읽은 값 옆에 보인다');
+    // 집계로 보내기 → index.html#scan
+    await pg.click('#btn-sc-send');
+    await pg.waitForFunction(function () { return /스캔본에서 읽은/.test((document.getElementById('data-status') || document.body).textContent); }, null, { timeout: 8000 });
+    ok(/스캔본에서 읽은 18줄/.test(await pg.textContent('body')), '집계 화면에 18줄이 파일처럼 올라간다', (await pg.textContent('#data-status') || '').slice(0, 80));
+    ok(/스캔본 읽은 값/.test(await pg.textContent('#files')), '자료 목록에 스캔본 파일');
+    ok(await pg.$$eval('#files select', function (t) { return t.some(function (x) { return x.value === 'form'; }); }), '시트 형식이 입력 양식으로 판별');
+    ok(await pg.evaluate(function () { return !localStorage.getItem('build-2611-11.scan'); }), '넘긴 뒤 임시 저장은 지운다');
+    await pg.goto(base + 'scan.html');
+    await pg.setViewportSize({ width: 360, height: 800 });
+    await pg.click('#btn-sc-sample'); await pg.waitForSelector('.page', { timeout: 5000 });
+    var ovs = await pg.evaluate(function () { return document.documentElement.scrollWidth - document.documentElement.clientWidth; });
+    ok(ovs <= 0, '360px 스캔본 화면 가로 넘침 없음', ovs);
+    await pg.setViewportSize({ width: 1280, height: 900 });
+    await pg.goto(base + 'guide.html');
+    ok(/스캔본 읽기/.test(await pg.textContent('main')), '사용법에 스캔본 절');
+    await pg.evaluate(function () { localStorage.clear(); });
   } catch (e) { failed++; console.log('  X 예외: ' + e.message); }
   ok(!errs.length, '페이지 오류 없음', errs.join(' | '));
   await br.close(); srv.close();
+  if (typeof v12 !== 'undefined') console.log('v1.0~1.2 ' + v12 + ' · v1.3 ' + (passed + failed - v12) + '개 검사');
   console.log('\n화면 통과 ' + passed + ' · 실패 ' + failed);
   process.exit(failed ? 1 : 0);
 });

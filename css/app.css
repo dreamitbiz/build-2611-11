@@ -101,3 +101,28 @@ h4.gh{font-size:13.5px; font-weight:700; color:var(--brand); margin:12px 0 6px;}
 /* v1.2 설비군 표 — 이름 판정이 「확인 필요」인 줄 · 불러오기 결과 한 줄 */
 #group-tbl tr.amb td{background:#fff4e5;} #group-tbl b.lo{color:#8a1d10;}
 #group-status{font-size:13.5px; color:var(--muted,#555); margin:6px 0 0; min-height:1.2em;}
+
+/* (v1.3) 스캔본 읽기 */
+.thumbs{display:flex; flex-wrap:wrap; gap:10px; margin-top:10px;}
+.thumb{margin:0; width:150px;} .thumb img{width:150px; height:110px; object-fit:cover; border:1px solid var(--line); border-radius:8px; display:block;}
+.thumb figcaption{font-size:12px; color:var(--sub); word-break:break-all;}
+.pdfbox{width:150px; height:110px; border:1px dashed var(--line); border-radius:8px; display:flex; align-items:center; justify-content:center; font-weight:700; color:var(--sub);}
+.page{border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:14px 0; background:#fff;}
+.page-h{display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:8px;} .page-h h3{margin:0;}
+.page-body{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:14px;}
+.orig img{width:100%; border:1px solid var(--line); border-radius:8px;}
+.vals h4{margin:12px 0 6px; font-size:14px;}
+.fgrid{display:grid; grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr)); gap:8px 10px;}
+.fgrid label{display:flex; flex-direction:column; gap:3px; font-size:12.5px; color:var(--sub);}
+.fgrid input,.fgrid select,table.dt input{font:inherit; font-size:13.5px; padding:5px 7px; border:1px solid var(--line); border-radius:6px; background:#fff; max-width:100%;}
+table.dt input.code{width:3.2em; text-align:center;} table.dt input.tm{width:5.5em;} table.dt input.wide{min-width:180px; width:100%;}
+table.dt td{padding:4px 6px;}
+.chk{display:flex; align-items:center; gap:6px; margin-top:8px; font-weight:650;}
+.box{border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin:10px 0; background:#fbfcfd;} .box summary{cursor:pointer; font-weight:700; font-size:14px;}
+.tag.bad-t{background:#f4b9ad; color:#7a1a0c;}
+.tablewrap.small table{font-size:12px;}
+.page,.page-body > *,.vals{min-width:0;} .page{overflow:hidden;}
+table.dt input.wide{min-width:140px;}
+@media (max-width:640px){ .sc-thumbs,.thumbs{gap:6px;} .thumb{width:120px;} .thumb img,.pdfbox{width:120px; height:90px;} }
+.ctrl label{min-width:0; max-width:100%;} .ctrl select,.ctrl input{max-width:100%; box-sizing:border-box;}
+@media (max-width:640px){ #s-ai .ctrl label{width:100%;} #s-ai .ctrl select,#s-ai .ctrl input{flex:1 1 auto; width:100%; min-width:0;} }

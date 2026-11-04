@@ -293,5 +293,56 @@ ok(/MAIN · BOOM · TRACK/.test(lg.filter(function (r) { return r[0] === '설비
 eq(['용접로봇-01', '용접로봇-02'].map(D.autoGroup), ['weld', 'weld'], '예제 용접로봇-01/02 는 여전히 용접');
 eq(EQ.bySubject.filter(function (x) { return x.group === 'weld'; }).map(function (x) { return x.subject; }), ['용접로봇-01', '용접로봇-02'], '예제 설비군 판정이 v1.1 과 같다');
 
+
+/* ===================== v1.3 — 스캔본 읽기(js/scanread.js) ===================== */
+var v12 = passed + failed;
+var S = require('../js/scanread.js');
+function hasS(t, sub, label) { ok(String(t).indexOf(sub) >= 0, label, '「' + sub + '」 없음: ' + String(t).slice(0, 160)); }
+// 값 읽기
+eq([S.time('[10]:[00]'), S.time('1030'), S.time('오후 1:30'), S.time('8시'), S.time('25:00'), S.time('')], ['10:00', '10:30', '13:30', '08:00', null, null], '시각 읽기(괄호 · 네 자리 · 오후 · 시)');
+eq([S.date('2026년 11월 3일'), S.date('2026-11-03'), S.date('20261103'), S.date('11월 3일')], ['2026-11-03', '2026-11-03', '2026-11-03', null], '날짜 읽기');
+eq([S.code(' b '), S.code('C)'), S.code('z'), S.code('')], ['B', 'C', '', ''], '범례 글자');
+// 지시문 · 요청 모양
+var pr = S.prompt('');
+hasS(pr.system, 'null 로 두고', '지시문: 못 읽은 칸은 null'); hasS(pr.system, 'JSON 하나만', '지시문: JSON 만'); hasS(pr.user, '어느 것인지 먼저 정하고', '양식 자동 판단'); hasS(S.prompt('weld').user, '자동용접 ROBOT 가동일보', '양식 힌트');
+var rq = S.request('openai', 'k', [{ mime: 'image/jpeg', base64: 'AAAA' }], pr), body = JSON.parse(rq.init.body);
+eq([body.model, body.messages[1].content.length, body.messages[1].content[1].type], ['gpt-4o-mini', 2, 'image_url'], 'OpenAI 요청: 사진은 image_url');
+ok(/^Bearer k$/.test(rq.init.headers.Authorization), 'OpenAI 키 헤더');
+var rqa = S.request('anthropic', 'k', [{ mime: 'application/pdf', base64: 'AAAA' }, { mime: 'image/png', base64: 'BBBB' }], pr), ba = JSON.parse(rqa.init.body);
+eq([ba.model, ba.messages[0].content.map(function (c) { return c.type; })], ['claude-haiku-5-5', ['document', 'image', 'text']], 'Anthropic 요청: PDF 는 document · 사진은 image');
+var thrown = ''; try { S.request('openai', 'k', [{ mime: 'application/pdf', base64: 'A' }], pr); } catch (e) { thrown = e.message; } hasS(thrown, 'PDF', 'OpenAI 에 PDF 는 거절');
+thrown = ''; try { S.request('openai', 'k', [], pr); } catch (e) { thrown = e.message; } hasS(thrown, '파일이 없습니다', '파일 없으면 거절');
+eq(S.extractText('openai', { choices: [{ message: { content: 'x' } }] }), 'x', 'OpenAI 답 글'); eq(S.extractText('anthropic', { content: [{ type: 'text', text: 'y' }] }), 'y', 'Anthropic 답 글');
+// 답 읽기
+eq(S.parseReply('그냥 글').error, 'AI 답에서 JSON 을 찾지 못했습니다.', 'JSON 없음'); eq(S.parseReply('{"a":1,}').error.indexOf('읽지 못했습니다') >= 0, true, '깨진 JSON'); eq(S.parseReply('{"x":1}').error, 'AI 답에 pages 가 없습니다.', 'pages 없음');
+var one = S.parseReply('설명 {"form":"mach","equipment":"150NC","date":"2026년 11월 3일","downtime":[{"no":1,"code":"b","start":"[10]:[00]","end":"1100","note":"대기"}]} 끝');
+eq([one.error, one.pages.length, one.pages[0].date, one.pages[0].downtime[0].code, one.pages[0].downtime[0].start, one.pages[0].downtime[0].end], ['', 1, '2026-11-03', 'B', '10:00', '11:00'], '한 장 모양도 pages 로 · 값 정리');
+var r = S.parseReply(S.sampleReply());
+eq([r.error, r.pages.length, r.pages[0].form, r.pages[1].form], ['', 2, 'mach', 'weld'], '예제 답 2장');
+eq([r.pages[1].downtime.length, r.pages[1].work.length, r.pages[1].downtime.map(function (d) { return d.code; })], [2, 3, ['D', 'C']], '용접: 범례 적힌 생산 줄은 비가동으로 옮긴다');
+eq(S.normalizePage({ equipment: '트랙 2', downtime: [] }).form, 'weld', 'form 없으면 설비 이름(트랙)으로 용접');
+eq(S.normalizePage({ form: 'weld', checks: [{ item: 'TCP', status: '비정상(수리)' }] }).checks[0].status, '비정상', '점검 상태');
+// 검사
+var bad = S.normalizePage({ form: 'mach', equipment: '', date: '11월 3일', start: '8시', end: '다섯시', downtime: [{ no: 1, code: 'H', start: '10:00', end: '09:00' }, { no: 2, code: 'B', start: '10:00', end: '11:00' }, { no: 3, code: 'B', start: '10:30', end: '11:30', note: '' }, { no: 4, code: '', start: '', end: '11:00' }], unreadable: ['특이사항'], confidence: 'low' });
+var iss = S.validate(bad, { mach: ['A', 'B'] }).map(function (x) { return x.what; }).join(' / ');
+hasS(iss, '설비명(트랙)이 비어', '검사: 설비 없음'); hasS(iss, '작업일자를 읽지 못했습니다: 11월 3일', '검사: 날짜'); hasS(iss, '종료시간을 시각으로 읽지 못했습니다: 다섯시', '검사: 종료시간');
+hasS(iss, '범례 H 은 가공설비 코드표에 없습니다', '검사: 코드표에 없는 범례'); hasS(iss, '종료가 시작보다 빠르거나', '검사: 역순'); hasS(iss, '2줄(10:00~11:00)과 시간이 겹칩니다', '검사: 겹침'); hasS(iss, '범례 코드가 없습니다', '검사: 코드 없음'); hasS(iss, '시작 시각을 읽지 못했습니다', '검사: 시각 없음');
+hasS(iss, '읽지 못한 칸: 특이사항', '검사: AI 가 못 읽은 칸'); hasS(iss, '확신이 낮습니다', '검사: 확신 낮음');
+eq(S.validate(r.pages[0], { mach: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] }).length, 0, '예제 1장은 확인할 것 없음');
+eq(S.validate(S.blankPage('mach')).length, 5, '빈 장은 설비 · 날짜 · 코드 · 시작 · 종료 확인');
+// 입력 양식으로
+var rows = S.toFormRows(r.pages, { mach: { '제관품無': 'A', '장비고장': 'B' }, weld: { '장비고장': 'C', '티칭수정': 'D' } });
+eq(rows[0], S.FORM_HEAD, '입력 양식 머리글'); eq(rows.length, 1 + 4 + 5, '가공 4줄(비가동 1 · 가동 3) + 용접 5줄(비가동 2 · 가동 3)');
+eq(rows[1].slice(0, 10), ['150NC', '가공', '작업자01', '2026-11-03', '주간', '비가동', 'A', '10:00', '11:00', 60], '가공 비가동: 범례 이름(제관품無)으로 집계 코드 A 로 바꿈 · 소요 60');
+hasS(rows[1][10], '제관품無 — 제관품 입고 대기', '내용에 범례 이름 + 내역'); eq(rows[2][5], '가동', '작업 줄은 가동');
+eq([rows[5][0], rows[5][4], rows[5][6], rows[6][6]], ['트랙 3', '주간+야간', 'D', 'C'], '용접: 20:00 종료는 주간+야간 · 코드 D · C');
+eq(S.toFormRows([S.blankPage('weld')]).length, 2, '빈 장은 안내 한 줄'); hasS(S.toFormRows([S.blankPage('weld')])[1][10], '읽은 줄 없음', '빈 장 안내');
+eq(S.toFormRows(r.pages)[1][6], 'B', '코드표 없으면 양식 글자 그대로');
+eq(S.summary(r.pages), { pages: 2, downtime: 3, work: 6, downMinutes: 130 }, '요약: 비가동 60+30+40 = 130분');
+// 집계 엔진이 그대로 읽는다
+var det = D.detectSheet(rows, '비가동일보'); eq(det.type, 'form', '변환한 줄을 집계 엔진이 입력 양식으로 판별');
+
+console.log('v1.0~1.2 ' + v12 + ' · v1.3 ' + (passed + failed - v12) + '개 검사');
+
 console.log('\n계산 통과 ' + passed + ' · 실패 ' + failed);
 process.exit(failed ? 1 : 0);

@@ -14,6 +14,7 @@
     <a class="topnav-brand" href="index.html">설비 비가동 집계 · 가동률 보고서 <small>build-2611-11 · 기획 정한결</small></a>
     <ul class="topnav-links">
       <li><a href="index.html">도구</a></li>
+      <li><a href="scan.html">스캔본 읽기</a></li>
       <li><a href="guide.html" class="active" aria-current="page">사용법</a></li>
       <li><a href="plan.html">기획서</a></li>
     </ul>
@@ -120,6 +121,12 @@
     <li>엑셀 입력 양식의 드롭다운 목록 — 범례 시트로 대신합니다.</li>
     <li>사내 시스템(MES 등) 자동 연동 · 여러 사람이 함께 쓰는 저장소.</li>
   </ul>
+</div>
+<div class="card" id="g-scan">
+  <h2 style="margin-top:0">스캔본 읽기 (v1.3)</h2>
+  <p>손으로 쓴 <b>생산작업일보(가공설비)</b> · <b>자동용접 ROBOT 가동일보</b> 스캔본(사진 · PDF)을 <a href="scan.html">스캔본 읽기</a>에 올리고, OpenAI 또는 Anthropic 키를 넣고 외부 전송을 확인한 뒤 「읽기」를 누르면 AI 비전이 머리(설비 · 작업자 · 날짜 · 시작 · 종료), 비가동 내역(범례 A~H · 시작 · 종료 · 내역), 작업 내역/생산 현황을 JSON 으로 읽어 옵니다.
+  읽은 값은 원본 옆에서 고칠 수 있고, 범례 코드 · 시각 · 날짜 · 겹침을 검사해 「확인할 것」으로 올립니다. 「집계 화면으로 보내기」를 누르면 이 도구의 입력 양식(설비 · 설비군 · 작업자 · 날짜 · 근무 · 구분 · 코드 · 시작 · 종료 · 소요 · 내용)으로 바뀌어 집계 화면에 파일처럼 올라갑니다. 양식의 범례 이름으로 설비군별 집계 코드표를 다시 찾아 맞춥니다(가공 양식의 「제관품無」 → 가공 B, 용접 양식의 「장비고장」 → 용접 C).
+  키가 없으면 「손으로 입력」으로 같은 표를 채웁니다. AI 가 못 읽은 칸은 비워 두고 알립니다 — 지어내지 않습니다.</p>
 </div>
 </div></main>
 <footer><div class="wrap">생성형 AI 업무자동화 전문가과정 2차수 · 프로젝트 11 · 기획 정한결</div></footer>
